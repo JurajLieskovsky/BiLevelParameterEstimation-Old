@@ -97,18 +97,13 @@ for k in 1:N
 end
 
 ## Visualization
-plt = plot(layout=(5, 1))
-
-plot!(plt, xs[:, 1:2], labels=["x1" "x2"], subplot=1)
-plot!(plt, xKFs[:, 1:2], labels=["xKF1" "xKF2"], subplot=1)
-plot!(plt, xIFs[:, 1:2], labels=["xIF1" "xIF2"], subplot=1)
-plot!(plt, xMHEs[:, 1:2], labels=["xMHE1" "xMHE2"], subplot=1)
+plt = plot(layout=(4, 1))
 
 for i in 1:4
-    plot!(plt, ylabel="e$i", subplot=i+1)
-    plot!(plt, (xKFs-xs)[:, i], label="KF", subplot=i + 1)
-    plot!(plt, (xIFs-xs)[:, i], label="IF", subplot=i + 1)
-    plot!(plt, (xMHEs-xs)[:, i], labels="MHE", subplot=i + 1)
+    plot!(plt, ylabel="e$i", subplot=i)
+    plot!(plt, (xKFs-xs)[:, i], label="KF", subplot=i)
+    plot!(plt, (xIFs-xs)[:, i], label="IF", subplot=i)
+    plot!(plt, (xMHEs-xs)[:, i], labels="MHE", subplot=i)
 end
 
 display(plt)
