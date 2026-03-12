@@ -7,6 +7,9 @@ using CartPoleODE
 include("KF.jl")
 using .KF
 
+include("IF.jl")
+using .IF
+
 # Parameters of the cart-pole system
 cartpole = CartPoleODE.Model(9.81, 1, 0.1, 0.2)
 
@@ -36,34 +39,55 @@ C = hcat(Matrix{Float64}(I, 2, 2), zeros(2, 2))
 
 # Simulation
 N = 500
-
 x = [0, 1e-1 * pi, 0, 0]
 
-x̂ = copy(x)
-P = Matrix{Float64}(I, 4, 4)
+## Observer initialization
+xKF = x + [1e-2, 1e-2 * pi, 0, 0]
+PKF = 1e-4 * Matrix{Float64}(I, 4, 4)
+
+xIF = xKF
+PIF = inv(PKF)
+
+## Initial correction
+z = C * x + cholesky(Σv).L * randn(2)
+KF.correct!(xKF, PKF, C, Σv, z)
+IF.correct!(xIF, PIF, C, inv(Σv), z)
 
 ## Rollout
 xs = zeros(N + 1, CartPoleODE.nx)
-x̂s = zeros(N + 1, CartPoleODE.nx)
+xKFs = zeros(N + 1, CartPoleODE.nx)
+xIFs = zeros(N + 1, CartPoleODE.nx)
 
 xs[1, :] .= x
-x̂s[1, :] .= x̂
+xKFs[1, :] .= xKF
+xIFs[1, :] .= xIF
 
 for k in 1:N
     # System step
     u = zeros(CartPoleODE.nu)
     x .= A * x + B * u + G * cholesky(Σw).L * randn(2)
-    z = C * x + cholesky(Σv).L * randn(2)
+    z .= C * x + cholesky(Σv).L * randn(2)
 
     # KF step
-    KF.predict!(x̂, P, A, G, Σw, B * u)
-    KF.correct!(x̂, P, C, Σv, z)
+    KF.predict!(xKF, PKF, A, G, Σw, B * u)
+    KF.correct!(xKF, PKF, C, Σv, z)
+
+    # IF step
+    IF.predict!(xIF, PIF, A, G, inv(Σw), B * u)
+    IF.correct!(xIF, PIF, C, inv(Σv), z)
 
     # Data copy
     xs[k+1, :] .= x
-    x̂s[k+1, :] .= x̂
+    xKFs[k+1, :] .= xKF
+    xIFs[k+1, :] .= xIF
 end
 
-plt = plot(xs[:, 1:2], labels=["x1" "x2"])
-plot!(plt, x̂s[:, 1:2], labels=["x̂1" "x̂2"])
+## Visualization
+plt = plot(layout=(2,1))
+plot!(plt, xs[:, 1:2], labels=["x1" "x2"], subplot=1)
+plot!(plt, xKFs[:, 1:2], labels=["xKF1" "xKF2"], subplot=1)
+plot!(plt, xIFs[:, 1:2], labels=["xIF1" "xIF2"], subplot=1)
+
+plot!(plt, (xKFs - xs)[:, 1:2], labels=["eKF1" "eKF2"], subplot=2)
+plot!(plt, (xIFs - xs)[:, 1:2], labels=["eIF1" "eIF2"], subplot=2)
 
