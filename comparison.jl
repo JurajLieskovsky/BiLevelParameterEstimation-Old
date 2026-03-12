@@ -65,6 +65,7 @@ xs = zeros(N + 1, CartPoleODE.nx)
 xKFs = zeros(N + 1, CartPoleODE.nx)
 xIFs = zeros(N + 1, CartPoleODE.nx)
 xMHEs = zeros(N + 1, CartPoleODE.nx)
+xCORs = zeros(N + 1, CartPoleODE.nx)
 
 xs[1, :] .= x
 xKFs[1, :] .= xKF
@@ -86,7 +87,7 @@ for k in 1:N
     IF.correct!(xIF, PIF, C, inv(Σv), z)
 
     # MHE step
-    MHE.predict!(p, P, A, G, inv(Σw), B * u)
+    l, L = MHE.predict!(p, P, A, G, inv(Σw), B * u)
     MHE.correct!(p, P, C, inv(Σv), z)
 
     # Data copy
@@ -94,7 +95,12 @@ for k in 1:N
     xKFs[k+1, :] .= xKF
     xIFs[k+1, :] .= xIF
     xMHEs[k+1, :] .= P \ p
+
+    # Postumous correction
+    xCORs[k, :] .= l + L * xMHEs[k+1, :]
 end
+
+xCORs[N+1, :] = xMHEs[N+1, :]
 
 ## Visualization
 plt = plot(layout=(4, 1))
@@ -104,6 +110,7 @@ for i in 1:4
     plot!(plt, (xKFs-xs)[:, i], label="KF", subplot=i)
     plot!(plt, (xIFs-xs)[:, i], label="IF", subplot=i)
     plot!(plt, (xMHEs-xs)[:, i], labels="MHE", subplot=i)
+    plot!(plt, (xCORs-xs)[:, i], labels="COR", subplot=i)
 end
 
 display(plt)

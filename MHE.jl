@@ -1,10 +1,16 @@
 module MHE
 
 function predict!(p, P, A, G, Q, c)
-    inv_pre = inv(P)
-    P .= inv(A * inv_pre * A' + G * inv(Q) * G')
-    p .= P * (c + A * inv_pre * p)
-    return nothing
+    e = copy(p)
+    invE = inv(P)
+
+    P .= inv(A * invE * A' + G * inv(Q) * G')
+    p .= P * (c + A * invE * p)
+
+    l = invE * (e - A' * p)
+    L = invE * A' * P
+
+    return l, L
 end
 
 function correct!(p, P, C, R, z)
