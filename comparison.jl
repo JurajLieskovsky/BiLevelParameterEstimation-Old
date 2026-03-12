@@ -67,6 +67,9 @@ xIFs = zeros(N + 1, CartPoleODE.nx)
 xMHEs = zeros(N + 1, CartPoleODE.nx)
 xCORs = zeros(N + 1, CartPoleODE.nx)
 
+l = Vector{Vector{Float64}}(undef, N)
+L = Vector{Matrix{Float64}}(undef, N)
+
 xs[1, :] .= x
 xKFs[1, :] .= xKF
 xIFs[1, :] .= xIF
@@ -87,7 +90,7 @@ for k in 1:N
     IF.correct!(xIF, PIF, C, inv(Σv), z)
 
     # MHE step
-    l, L = MHE.predict!(p, P, A, G, inv(Σw), B * u)
+    l[k], L[k] = MHE.predict!(p, P, A, G, inv(Σw), B * u)
     MHE.correct!(p, P, C, inv(Σv), z)
 
     # Data copy
@@ -95,12 +98,14 @@ for k in 1:N
     xKFs[k+1, :] .= xKF
     xIFs[k+1, :] .= xIF
     xMHEs[k+1, :] .= P \ p
-
-    # Postumous correction
-    xCORs[k, :] .= l + L * xMHEs[k+1, :]
 end
 
+## Smoothing
 xCORs[N+1, :] = xMHEs[N+1, :]
+
+for k in N:-1:1
+    xCORs[k, :] .= l[k] + L[k] * xCORs[k+1, :]
+end
 
 ## Visualization
 plt = plot(layout=(4, 1))
