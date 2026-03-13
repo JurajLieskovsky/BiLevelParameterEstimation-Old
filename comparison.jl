@@ -1,3 +1,4 @@
+using Revise
 using LinearAlgebra
 using ForwardDiff
 using Plots
@@ -45,14 +46,17 @@ N = 500
 x = [0, 1e-1 * pi, 0, 0]
 
 ## Observer initialization
-PKF = 1e-4 * Matrix{Float64}(I, 4, 4)
-xKF = x + [1e-2, 1e-2 * pi, 0, 0]
+P0 = 1e-4 * Matrix{Float64}(I, 4, 4)
+x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 
-PIF = inv(PKF)
-xIF = copy(xKF)
+PKF = copy(P0)
+xKF = copy(x0)
 
-P = inv(PKF)
-p = P * xKF
+PIF = inv(P0)
+xIF = copy(x0)
+
+P = inv(P0)
+p = P * x0
 
 ## Initial correction
 z = C * x + cholesky(Σv).L * randn(2)
@@ -61,7 +65,10 @@ IF.correct!(xIF, PIF, C, inv(Σv), z)
 MHE.correct!(p, P, C, inv(Σv), z)
 
 ## Rollout
-xs = zeros(N + 1, CartPoleODE.nx)
+xs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
+us = [zeros(CartPoleODE.nu) for _ in 1:N]
+zs = [zeros(2) for _ in 1:N+1]
+
 xKFs = zeros(N + 1, CartPoleODE.nx)
 xIFs = zeros(N + 1, CartPoleODE.nx)
 xMHEs = zeros(N + 1, CartPoleODE.nx)
@@ -70,14 +77,16 @@ xCORs = zeros(N + 1, CartPoleODE.nx)
 l = Vector{Vector{Float64}}(undef, N)
 L = Vector{Matrix{Float64}}(undef, N)
 
-xs[1, :] .= x
+zs[1] .= z
+xs[1] .= x
+
 xKFs[1, :] .= xKF
 xIFs[1, :] .= xIF
 xMHEs[1, :] .= P \ p
 
 for k in 1:N
     # System step
-    u = zeros(CartPoleODE.nu)
+    u = [1e-2]
     x .= A * x + B * u + G * cholesky(Σw).L * randn(2)
     z .= C * x + cholesky(Σv).L * randn(2)
 
@@ -94,7 +103,10 @@ for k in 1:N
     MHE.correct!(p, P, C, inv(Σv), z)
 
     # Data copy
-    xs[k+1, :] .= x
+    xs[k+1] .= x
+    us[k] .= u
+    zs[k+1] .= z
+
     xKFs[k+1, :] .= xKF
     xIFs[k+1, :] .= xIF
     xMHEs[k+1, :] .= P \ p
@@ -107,15 +119,23 @@ for k in N:-1:1
     xCORs[k, :] .= l[k] + L[k] * xCORs[k+1, :]
 end
 
+## Smoother
+system = MHE.System{Float64}(A, G, C, inv(Σw), inv(Σv))
+workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
+
+MHE.smoothen(workset, system, inv(P0), x0, zs, map(u_k -> B * u_k, us))
+
 ## Visualization
 plt = plot(layout=(4, 1))
 
 for i in 1:4
+    xi = map(x_k -> x_k[i], xs)
     plot!(plt, ylabel="e$i", subplot=i)
-    plot!(plt, (xKFs-xs)[:, i], label="KF", subplot=i)
-    plot!(plt, (xIFs-xs)[:, i], label="IF", subplot=i)
-    plot!(plt, (xMHEs-xs)[:, i], labels="MHE", subplot=i)
-    plot!(plt, (xCORs-xs)[:, i], labels="COR", subplot=i)
+    plot!(plt, xKFs[:, i] - xi, label="KF", subplot=i)
+    plot!(plt, xIFs[:, i] - xi, label="IF", subplot=i)
+    plot!(plt, xMHEs[:, i] - xi, labels="MHE", subplot=i)
+    plot!(plt, xCORs[:, i] - xi, labels="COR", subplot=i)
+    plot!(plt, map(x_k -> x_k[i], workset.x) - xi, labels="SMTH", subplot=i)
 end
 
 display(plt)
