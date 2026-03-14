@@ -106,7 +106,9 @@ for k in 1:N
     end
 end
 
-xMHEs[end-M:end] .= mhe_workset.x[end-M:end]
+for k in 0:M
+    xMHEs[N+1-k] .= mhe_workset.x[M+1-k]
+end
 
 ## Smoother
 post_system = MHE.System{Float64}(A, G, C, Q, R)
