@@ -55,34 +55,24 @@ xKF = copy(x0)
 PIF = inv(P0)
 xIF = copy(x0)
 
-P = inv(P0)
-p = P * x0
-
 ## Initial correction
 z = C * x + cholesky(Σv).L * randn(2)
 KF.correct!(xKF, PKF, C, Σv, z)
 IF.correct!(xIF, PIF, C, inv(Σv), z)
-MHE.correct!(p, P, C, inv(Σv), z)
 
 ## Rollout
 xs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 us = [zeros(CartPoleODE.nu) for _ in 1:N]
 zs = [zeros(2) for _ in 1:N+1]
 
-xKFs = zeros(N + 1, CartPoleODE.nx)
-xIFs = zeros(N + 1, CartPoleODE.nx)
-xMHEs = zeros(N + 1, CartPoleODE.nx)
-xCORs = zeros(N + 1, CartPoleODE.nx)
-
-l = Vector{Vector{Float64}}(undef, N)
-L = Vector{Matrix{Float64}}(undef, N)
+xKFs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
+xIFs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 
 zs[1] .= z
 xs[1] .= x
 
-xKFs[1, :] .= xKF
-xIFs[1, :] .= xIF
-xMHEs[1, :] .= P \ p
+xKFs[1] .= xKF
+xIFs[1] .= xIF
 
 for k in 1:N
     # System step
@@ -98,25 +88,13 @@ for k in 1:N
     IF.predict!(xIF, PIF, A, G, inv(Σw), B * u)
     IF.correct!(xIF, PIF, C, inv(Σv), z)
 
-    # MHE step
-    l[k], L[k] = MHE.predict!(p, P, A, G, inv(Σw), B * u)
-    MHE.correct!(p, P, C, inv(Σv), z)
-
     # Data copy
     xs[k+1] .= x
     us[k] .= u
     zs[k+1] .= z
 
-    xKFs[k+1, :] .= xKF
-    xIFs[k+1, :] .= xIF
-    xMHEs[k+1, :] .= P \ p
-end
-
-## Smoothing
-xCORs[N+1, :] = xMHEs[N+1, :]
-
-for k in N:-1:1
-    xCORs[k, :] .= l[k] + L[k] * xCORs[k+1, :]
+    xKFs[k+1] .= xKF
+    xIFs[k+1] .= xIF
 end
 
 ## Smoother
@@ -129,13 +107,10 @@ MHE.smoothen(workset, system, inv(P0), x0, zs, map(u_k -> B * u_k, us))
 plt = plot(layout=(4, 1))
 
 for i in 1:4
-    xi = map(x_k -> x_k[i], xs)
     plot!(plt, ylabel="e$i", subplot=i)
-    plot!(plt, xKFs[:, i] - xi, label="KF", subplot=i)
-    plot!(plt, xIFs[:, i] - xi, label="IF", subplot=i)
-    plot!(plt, xMHEs[:, i] - xi, labels="MHE", subplot=i)
-    plot!(plt, xCORs[:, i] - xi, labels="COR", subplot=i)
-    plot!(plt, map(x_k -> x_k[i], workset.x) - xi, labels="SMTH", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xKFs, xs), labels="KF", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xIFs, xs), labels="IF", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], workset.x, xs), labels="SMTH", subplot=i)
 end
 
 display(plt)
