@@ -31,17 +31,17 @@ struct Workset{T}
     end
 end
 
-function predict!(p, P, A, G, Q, c)
+function predict!(p, P, l, L, A, G, Q, c)
     e = copy(p)
     invE = inv(P)
 
     P .= inv(A * invE * A' + G * inv(Q) * G')
     p .= P * (c + A * invE * p)
 
-    l = invE * (e - A' * p)
-    L = invE * A' * P
+    l .= invE * (e - A' * p)
+    L .= invE * A' * P
 
-    return l, L
+    return nothing
 end
 
 function correct!(p, P, C, R, z)
@@ -64,9 +64,7 @@ function smoothen(workset::Workset, system::System, P̂::Matrix, x̂::Vector, z:
     correct!(p, P, C, R, z[1])
 
     for k in 1:N
-        kl, kL = predict!(p, P, A, G, Q, c[k])
-        l[k] .= kl
-        L[k] .= kL
+        predict!(p, P, l[k], L[k], A, G, Q, c[k])
         MHE.correct!(p, P, C, R, z[k+1])
     end
 
