@@ -49,8 +49,9 @@ x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 P = copy(P0)
 p = P0 * x0
 
+M = 10
 mhe_system = MHE.System{Float64}(A, G, C, Q, R)
-mhe_workset = MHE.Workset{Float64}(CartPoleODE.nx, 5)
+mhe_workset = MHE.Workset{Float64}(CartPoleODE.nx, M)
 
 PIF = copy(P0)
 xIF = copy(x0)
@@ -90,20 +91,22 @@ for k in 1:N
     xIFs[k+1] .= xIF
 
     # MHE
-    if k <= 5
+    if k < M
+        MHE.smoothen(mhe_workset, mhe_system, P0, x0, zs[1:k+1], map(uk -> B * uk, us[1:k]))
+    elseif k == M
         res = MHE.smoothen(mhe_workset, mhe_system, P0, x0, zs[1:k+1], map(uk -> B * uk, us[1:k]))
         p .= res[1]
         P .= res[2]
-        xMHEs[k+1] .= mhe_workset.x[k+1]
+        xMHEs[1] .= mhe_workset.x[1]
     else
-        res = MHE.smoothen(mhe_workset, mhe_system, P, P \ p, zs[k+1-5:k+1], map(uk -> B * uk, us[k+1-5:k]))
+        res = MHE.smoothen(mhe_workset, mhe_system, P, P \ p, zs[k+1-M:k+1], map(uk -> B * uk, us[k+1-M:k]))
         p .= res[1]
         P .= res[2]
-        xMHEs[k+1] .= mhe_workset.x[end]
+        xMHEs[k+1-M] .= mhe_workset.x[1]
     end
 end
 
-xMHEs[1] .= NaN
+xMHEs[end-M:end] .= mhe_workset.x[end-M:end]
 
 ## Smoother
 post_system = MHE.System{Float64}(A, G, C, Q, R)
