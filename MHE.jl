@@ -19,7 +19,7 @@ struct Workset{T}
     L::Vector{Matrix{T}}
     x::Vector{Vector{T}}
 
-    function Workset{T}(nx::Int, M::Int) where T
+    function Workset{T}(nx::Int, M::Int) where {T}
         p = zeros(T, nx)
         P = zeros(T, nx, nx)
 
@@ -61,10 +61,16 @@ function smoothen(workset::Workset, system::System, P̂::Matrix, x̂::Vector, z:
     p .= P̂ * x̂
     P .= P̂
 
+    p2, P2 = copy(p), copy(P)
+
     correct!(p, P, C, R, z[1])
 
     for k in 1:N
         predict!(p, P, l[k], L[k], A, G, Q, c[k])
+        if k == 1
+            p2 .= p
+            P2 .= P
+        end
         MHE.correct!(p, P, C, R, z[k+1])
     end
 
@@ -74,7 +80,7 @@ function smoothen(workset::Workset, system::System, P̂::Matrix, x̂::Vector, z:
         x[k] .= l[k] + L[k] * x[k+1]
     end
 
-    return nothing
+    return p2, P2
 end
 
 end

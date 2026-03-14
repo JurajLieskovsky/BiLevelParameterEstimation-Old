@@ -46,6 +46,12 @@ x = [0, 1e-1 * pi, 0, 0]
 P0 = 1e4 * Matrix{Float64}(I, 4, 4)
 x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 
+P = copy(P0)
+p = P0 * x0
+
+mhe_system = MHE.System{Float64}(A, G, C, Q, R)
+mhe_workset = MHE.Workset{Float64}(CartPoleODE.nx, 5)
+
 PIF = copy(P0)
 xIF = copy(x0)
 
@@ -59,6 +65,7 @@ us = [zeros(CartPoleODE.nu) for _ in 1:N]
 zs = [zeros(2) for _ in 1:N+1]
 
 xIFs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
+xMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 
 zs[1] .= z
 xs[1] .= x
@@ -81,13 +88,28 @@ for k in 1:N
     zs[k+1] .= z
 
     xIFs[k+1] .= xIF
+
+    # MHE
+    if k <= 5
+        res = MHE.smoothen(mhe_workset, mhe_system, P0, x0, zs[1:k+1], map(uk -> B * uk, us[1:k]))
+        p .= res[1]
+        P .= res[2]
+        xMHEs[k+1] .= mhe_workset.x[k+1]
+    else
+        res = MHE.smoothen(mhe_workset, mhe_system, P, P \ p, zs[k+1-5:k+1], map(uk -> B * uk, us[k+1-5:k]))
+        p .= res[1]
+        P .= res[2]
+        xMHEs[k+1] .= mhe_workset.x[end]
+    end
 end
 
-## Smoother
-system = MHE.System{Float64}(A, G, C, Q, R)
-workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
+xMHEs[1] .= NaN
 
-MHE.smoothen(workset, system, P0, x0, zs, map(u_k -> B * u_k, us))
+## Smoother
+post_system = MHE.System{Float64}(A, G, C, Q, R)
+post_workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
+
+MHE.smoothen(post_workset, post_system, P0, x0, zs, map(u_k -> B * u_k, us))
 
 ## Visualization
 plt = plot(layout=(4, 1))
@@ -95,7 +117,8 @@ plt = plot(layout=(4, 1))
 for i in 1:4
     plot!(plt, ylabel="e$i", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xIFs, xs), labels="IF", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], workset.x, xs), labels="SMTH", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xMHEs, xs), labels="MHE", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], post_workset.x, xs), labels="SMTH", subplot=i)
 end
 
 display(plt)
