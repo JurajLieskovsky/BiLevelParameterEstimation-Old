@@ -5,9 +5,6 @@ using Plots
 
 using CartPoleODE
 
-include("KF.jl")
-using .KF
-
 include("IF.jl")
 using .IF
 
@@ -38,77 +35,65 @@ G = vcat(zeros(2, 2), Matrix{Float64}(I, 2, 2))
 C = hcat(Matrix{Float64}(I, 2, 2), zeros(2, 2))
 
 # Noise model
-Σw = 1e-5 * Matrix{Float64}(I, 2, 2)
-Σv = 1e-4 * Matrix{Float64}(I, 2, 2)
+Q = 1e5 * Matrix{Float64}(I, 2, 2)
+R = 1e4 * Matrix{Float64}(I, 2, 2)
 
 # Simulation
 N = 500
 x = [0, 1e-1 * pi, 0, 0]
 
 ## Observer initialization
-P0 = 1e-4 * Matrix{Float64}(I, 4, 4)
+P0 = 1e4 * Matrix{Float64}(I, 4, 4)
 x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 
-PKF = copy(P0)
-xKF = copy(x0)
-
-PIF = inv(P0)
+PIF = copy(P0)
 xIF = copy(x0)
 
 ## Initial correction
-z = C * x + cholesky(Σv).L * randn(2)
-KF.correct!(xKF, PKF, C, Σv, z)
-IF.correct!(xIF, PIF, C, inv(Σv), z)
+z = C * x + cholesky(inv(R)).L * randn(2)
+IF.correct!(xIF, PIF, C, R, z)
 
 ## Rollout
 xs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 us = [zeros(CartPoleODE.nu) for _ in 1:N]
 zs = [zeros(2) for _ in 1:N+1]
 
-xKFs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 xIFs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 
 zs[1] .= z
 xs[1] .= x
 
-xKFs[1] .= xKF
 xIFs[1] .= xIF
 
 for k in 1:N
     # System step
     u = [1e-2]
-    x .= A * x + B * u + G * cholesky(Σw).L * randn(2)
-    z .= C * x + cholesky(Σv).L * randn(2)
-
-    # KF step
-    KF.predict!(xKF, PKF, A, G, Σw, B * u)
-    KF.correct!(xKF, PKF, C, Σv, z)
+    x .= A * x + B * u + G * cholesky(inv(Q)).L * randn(2)
+    z .= C * x + cholesky(inv(R)).L * randn(2)
 
     # IF step
-    IF.predict!(xIF, PIF, A, G, inv(Σw), B * u)
-    IF.correct!(xIF, PIF, C, inv(Σv), z)
+    IF.predict!(xIF, PIF, A, G, Q, B * u)
+    IF.correct!(xIF, PIF, C, R, z)
 
     # Data copy
     xs[k+1] .= x
     us[k] .= u
     zs[k+1] .= z
 
-    xKFs[k+1] .= xKF
     xIFs[k+1] .= xIF
 end
 
 ## Smoother
-system = MHE.System{Float64}(A, G, C, inv(Σw), inv(Σv))
+system = MHE.System{Float64}(A, G, C, Q, R)
 workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
 
-MHE.smoothen(workset, system, inv(P0), x0, zs, map(u_k -> B * u_k, us))
+MHE.smoothen(workset, system, P0, x0, zs, map(u_k -> B * u_k, us))
 
 ## Visualization
 plt = plot(layout=(4, 1))
 
 for i in 1:4
     plot!(plt, ylabel="e$i", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xKFs, xs), labels="KF", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xIFs, xs), labels="IF", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], workset.x, xs), labels="SMTH", subplot=i)
 end
