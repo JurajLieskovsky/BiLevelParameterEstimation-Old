@@ -56,14 +56,16 @@ x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 P = copy(P0)
 p = P0 * x0
 
+### Information filter
 PIF = copy(P0)
 xIF = copy(x0)
 
-# M = 10
-# mhe_system = MHE.System{Float64}(A, G, C, Q, R)
-# mhe_workset = MHE.Workset{Float64}(CartPoleODE.nx, M)
+### Moving horizon estimator
+M = 10
+mhe_system = MHE.System{Float64}(A, G, C, Q, R)
+mhe_workset = MHE.Workset{Float64}(CartPoleODE.nx, M)
 
-### Joint observer
+### Joint filter
 system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
 workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
 
@@ -90,7 +92,7 @@ us = [zeros(CartPoleODE.nu) for _ in 1:N]
 zs = [zeros(2) for _ in 1:N+1]
 
 xIFs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
-# xMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
+xMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 xJMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 
 θJMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
@@ -125,30 +127,30 @@ for k in 1:N
     θJMHEs[k+1], xJMHEs[k+1] = JMHE.recover_estimate(workset)
 
     # MHE
-    # if k < M
-    #     MHE.smoothen(mhe_workset, mhe_system, P0, x0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
-    # elseif k == M
-    #     res = MHE.smoothen(mhe_workset, mhe_system, P0, x0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
-    #     p .= res[1]
-    #     P .= res[2]
-    #     xMHEs[1] .= mhe_workset.x[1]
-    # else
-    #     res = MHE.smoothen(mhe_workset, mhe_system, P, P \ p, zs[k+1-M:k+1], map(uk -> B * uk + G * θ, us[k+1-M:k]))
-    #     p .= res[1]
-    #     P .= res[2]
-    #     xMHEs[k+1-M] .= mhe_workset.x[1]
-    # end
+    if k < M
+        MHE.smoothen(mhe_workset, mhe_system, P0, x0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
+    elseif k == M
+        res = MHE.smoothen(mhe_workset, mhe_system, P0, x0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
+        p .= res[1]
+        P .= res[2]
+        xMHEs[1] .= mhe_workset.x[1]
+    else
+        res = MHE.smoothen(mhe_workset, mhe_system, P, P \ p, zs[k+1-M:k+1], map(uk -> B * uk + G * θ, us[k+1-M:k]))
+        p .= res[1]
+        P .= res[2]
+        xMHEs[k+1-M] .= mhe_workset.x[1]
+    end
 end
 
-# for k in 0:M
-#     xMHEs[N+1-k] .= mhe_workset.x[M+1-k]
-# end
+for k in 0:M
+    xMHEs[N+1-k] .= mhe_workset.x[M+1-k]
+end
 
 ## Smoother
-# post_system = MHE.System{Float64}(A, G, C, Q, R)
-# post_workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
+post_system = MHE.System{Float64}(A, G, C, Q, R)
+post_workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
 
-# MHE.smoothen(post_workset, post_system, P0, x0, zs, map(u_k -> B * u_k + G * θ, us))
+MHE.smoothen(post_workset, post_system, P0, x0, zs, map(u_k -> B * u_k + G * θ, us))
 
 ## Joint smoother
 # joint_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
