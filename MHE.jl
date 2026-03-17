@@ -15,8 +15,8 @@ struct Workset{T}
     p::Vector{T}
     P::Matrix{T}
 
-    p2::Vector{T}
-    P2::Matrix{T}
+    p0::Vector{T}
+    P0::Matrix{T}
 
     l::Vector{Vector{T}}
     L::Vector{Matrix{T}}
@@ -26,14 +26,14 @@ struct Workset{T}
         p = zeros(T, nx)
         P = zeros(T, nx, nx)
 
-        p2 = zeros(T, nx)
-        P2 = zeros(T, nx, nx)
+        p0 = zeros(T, nx)
+        P0 = zeros(T, nx, nx)
 
         l = [zeros(T, nx) for _ in 1:M]
         L = [zeros(T, nx, nx) for _ in 1:M]
         x = [zeros(T, nx) for _ in 1:M+1]
 
-        return new{T}(p, P, p2, P2, l, L, x)
+        return new{T}(p, P, p0, P0, l, L, x)
     end
 end
 
@@ -56,29 +56,29 @@ function correct!(p, P, C, R, z)
     return nothing
 end
 
-function smoothen(workset::Workset, system::System, z::Vector, c::Vector, P̂::Union{Matrix,Nothing}=nothing, x̂::Union{Vector,Nothing}=nothing)
+function set_initial_conditions(workset, P̂::Matrix, x̂::Vector)
+    workset.P0 .= P̂
+    workset.p0 .= P̂ * x̂
+end
+
+function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advance=false)
     @assert(length(c) == length(z) - 1)
 
     N = length(z) - 1
 
-    @unpack p, P, p2, P2, l, L, x = workset
+    @unpack p, P, p0, P0, l, L, x = workset
     @unpack A, G, C, R, Q = system
 
-    if (P̂ === nothing) || (x̂ === nothing)
-        P .= P2
-        p .= p2
-    else
-        p .= P̂ * x̂
-        P .= P̂
-    end
+    p .= p0
+    P .= P0
 
     correct!(p, P, C, R, z[1])
 
     for k in 1:N
         predict!(p, P, l[k], L[k], A, G, Q, c[k])
-        if k == 1
-            p2 .= p
-            P2 .= P
+        if advance && (k == 1)
+            p0 .= p
+            P0 .= P
         end
         MHE.correct!(p, P, C, R, z[k+1])
     end
@@ -89,7 +89,7 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, P̂::U
         x[k] .= l[k] + L[k] * x[k+1]
     end
 
-    return p2, P2
+    return nothing
 end
 
 end

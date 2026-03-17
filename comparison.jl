@@ -69,6 +69,7 @@ M = 10
 
 mhe_system = MHE.System{Float64}(A, G, C, Q, R)
 mhe_workset = MHE.Workset{Float64}(CartPoleODE.nx, M)
+MHE.set_initial_conditions(mhe_workset, P0, x0)
 
 jmhe_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
 jmhe_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
@@ -112,11 +113,11 @@ for k in 1:N
 
     # MHE
     if k < M
-        MHE.smoothen(mhe_workset, mhe_system, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]), P0, x0)
+        MHE.smoothen(mhe_workset, mhe_system, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
 
         # JMHE.smoothen(jmhe_workset, jmhe_system, S0, P0, M0, x0, θ0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
     else
-        res = MHE.smoothen(mhe_workset, mhe_system, zs[k+1-M:k+1], map(uk -> B * uk + G * θ, us[k+1-M:k]))
+        MHE.smoothen(mhe_workset, mhe_system, zs[k+1-M:k+1], map(uk -> B * uk + G * θ, us[k+1-M:k]), true)
         xMHEs[k+1-M] .= mhe_workset.x[1]
 
         # JMHE.smoothen(jmhe_workset, jmhe_system, S0, P0, M0, x0, θ0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
@@ -135,8 +136,9 @@ end
 ## Smoother
 smth_system = MHE.System{Float64}(A, G, C, Q, R)
 smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
+MHE.set_initial_conditions(smth_workset, P0, x0)
 
-MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + G * θ, us), P0, x0)
+MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + G * θ, us))
 
 ## Joint smoother
 jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
