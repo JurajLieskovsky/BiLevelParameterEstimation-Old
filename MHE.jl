@@ -15,6 +15,9 @@ struct Workset{T}
     p::Vector{T}
     P::Matrix{T}
 
+    p2::Vector{T}
+    P2::Matrix{T}
+
     l::Vector{Vector{T}}
     L::Vector{Matrix{T}}
     x::Vector{Vector{T}}
@@ -23,11 +26,14 @@ struct Workset{T}
         p = zeros(T, nx)
         P = zeros(T, nx, nx)
 
+        p2 = zeros(T, nx)
+        P2 = zeros(T, nx, nx)
+
         l = [zeros(T, nx) for _ in 1:M]
         L = [zeros(T, nx, nx) for _ in 1:M]
         x = [zeros(T, nx) for _ in 1:M+1]
 
-        return new{T}(p, P, l, L, x)
+        return new{T}(p, P, p2, P2, l, L, x)
     end
 end
 
@@ -50,18 +56,21 @@ function correct!(p, P, C, R, z)
     return nothing
 end
 
-function smoothen(workset::Workset, system::System, P̂::Matrix, x̂::Vector, z::Vector, c::Vector)
+function smoothen(workset::Workset, system::System, z::Vector, c::Vector, P̂::Union{Matrix,Nothing}=nothing, x̂::Union{Vector,Nothing}=nothing)
     @assert(length(c) == length(z) - 1)
 
     N = length(z) - 1
 
-    @unpack p, P, l, L, x = workset
+    @unpack p, P, p2, P2, l, L, x = workset
     @unpack A, G, C, R, Q = system
 
-    p .= P̂ * x̂
-    P .= P̂
-
-    p2, P2 = copy(p), copy(P)
+    if (P̂ === nothing) || (x̂ === nothing)
+        P .= P2
+        p .= p2
+    else
+        p .= P̂ * x̂
+        P .= P̂
+    end
 
     correct!(p, P, C, R, z[1])
 
