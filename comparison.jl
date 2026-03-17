@@ -88,7 +88,7 @@ xIFs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 xMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 xJMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 
-θJMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
+θJMHEs = [zeros(2) for _ in 1:N+1]
 
 zs[1] .= z
 xs[1] .= x
@@ -115,23 +115,21 @@ for k in 1:N
     # MHE
     if k < M
         MHE.smoothen(mhe_workset, mhe_system, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
-
-        # JMHE.smoothen(jmhe_workset, jmhe_system, S0, P0, M0, x0, θ0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
+        JMHE.smoothen(jmhe_workset, jmhe_system, zs[1:k+1], map(uk -> B * uk, us[1:k]))
     else
         MHE.smoothen(mhe_workset, mhe_system, zs[k+1-M:k+1], map(uk -> B * uk + G * θ, us[k+1-M:k]), true)
-        xMHEs[k+1-M] .= mhe_workset.x[1]
+        JMHE.smoothen(jmhe_workset, jmhe_system, zs[k+1-M:k+1], map(uk -> B * uk, us[k+1-M:k]), true)
 
-        # JMHE.smoothen(jmhe_workset, jmhe_system, S0, P0, M0, x0, θ0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
-        # xJMHEs[k+1-M] .= jmhe_workset.x[1]
-        # θJMHEs[k+1-M] .= jmhe_workset.x[1]
+        xMHEs[k+1-M] .= mhe_workset.x[1]
+        xJMHEs[k+1-M] .= jmhe_workset.x[1]
+        θJMHEs[k+1-M] .= jmhe_workset.θ
     end
 end
 
 for k in 0:M
     xMHEs[N+1-k] .= mhe_workset.x[M+1-k]
-
-    # xJMHEs[N+1-k] .= jmhe_workset.x[M+1-k]
-    # θJMHEs[N+1-k] .= jmhe_workset.θ
+    xJMHEs[N+1-k] .= jmhe_workset.x[M+1-k]
+    θJMHEs[N+1-k] .= jmhe_workset.θ
 end
 
 ## Smoother
@@ -155,14 +153,14 @@ for i in 1:4
     plot!(plt, ylabel="Δx$i", subplot=i)
     # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xIFs, xs), labels="IF", subplot=i)
     # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xMHEs, xs), labels="MHE", subplot=i)
-    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xJMHEs, xs), labels="JMHE", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xJMHEs, xs), labels="JMHE", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="SMTH", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], jsmth_workset.x, xs), labels="JSMTH", subplot=i)
 end
 
 for i in 1:2
     plot!(plt, ylabel="Δθ$i", subplot=4+i)
-    # plot!(plt, map(θk -> θk[i] - θ[i], θJMHEs), label="JMHE", subplot=4+i)
+    plot!(plt, map(θk -> θk[i] - θ[i], θJMHEs), label="JMHE", subplot=4+i)
     hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="JSMTH", subplot=4+i)
 end
 
