@@ -73,6 +73,7 @@ MHE.set_initial_conditions(mhe_workset, P0, x0)
 
 jmhe_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
 jmhe_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
+JMHE.set_initial_conditions(jmhe_workset, S0, P0, M0, x0, θ0) 
 
 ## Initial correction
 z = C * x + cholesky(inv(R)).L * randn(2)
@@ -143,8 +144,9 @@ MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + G * θ, us))
 ## Joint smoother
 jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
 jsmth_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
+JMHE.set_initial_conditions(jsmth_workset, S0, P0, M0, x0, θ0) 
 
-JMHE.smoothen(jsmth_workset, jsmth_system, S0, P0, M0, x0, θ0, zs, map(u_k -> B * u_k, us))
+JMHE.smoothen(jsmth_workset, jsmth_system, zs, map(u_k -> B * u_k, us))
 
 ## Visualization
 plt = plot(layout=(6, 1))

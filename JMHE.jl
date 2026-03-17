@@ -20,10 +20,15 @@ struct Workset{T}
 
     s::Vector{T}
     p::Vector{T}
-
     S::Matrix{T}
     P::Matrix{T}
     M::Matrix{T}
+
+    s0::Vector{T}
+    p0::Vector{T}
+    S0::Matrix{T}
+    P0::Matrix{T}
+    M0::Matrix{T}
 
     θ::Vector{T}
     x::Vector{Vector{T}}
@@ -35,10 +40,15 @@ struct Workset{T}
     function Workset{T}(nθ::Int, nx::Int, N::Int) where {T}
         s = zeros(T, nθ)
         p = zeros(T, nx)
-
         S = zeros(T, nθ, nθ)
         P = zeros(T, nx, nx)
         M = zeros(T, nx, nθ)
+
+        s0 = zeros(T, nθ)
+        p0 = zeros(T, nx)
+        S0 = zeros(T, nθ, nθ)
+        P0 = zeros(T, nx, nx)
+        M0 = zeros(T, nx, nθ)
 
         θ = zeros(T, nθ)
         x = [zeros(T, nx) for _ in 1:N+1]
@@ -47,7 +57,7 @@ struct Workset{T}
         gx = [zeros(T, nx, nx) for _ in 1:N]
         g = [zeros(T, nx) for _ in 1:N]
 
-        return new{T}(nθ, nx, s, p, S, P, M, θ, x, gθ, gx, g)
+        return new{T}(nθ, nx, s, p, S, P, M, s0, p0, S0, P0, M0, θ, x, gθ, gx, g)
     end
 end
 
@@ -101,6 +111,17 @@ function predict!(workset, system, c)
     return gθ, gx, g
 end
 
+function set_initial_conditions(workset, Ŝ::Matrix, P̂::Matrix, M̂::Matrix, x̂::Vector, θ̂::Vector)
+    workset.s0 .= Ŝ * θ̂ + M̂' * x̂
+    workset.p0 .= M̂ * θ̂ + P̂ * x̂
+
+    workset.S0 .= Ŝ
+    workset.P0 .= P̂
+    workset.M0 .= M̂
+
+    return nothing
+end
+
 function recover_estimate(workset)
     @unpack nθ, nx, S, P, M, s, p = workset
 
@@ -112,20 +133,16 @@ function recover_estimate(workset)
     end
 end
 
-function smoothen(workset::Workset, system::System, Ŝ::Matrix, P̂::Matrix, M̂::Matrix, x̂::Vector, θ̂::Vector, z::Vector, c::Vector)
+function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advance=false)
     @assert(length(c) == length(z) - 1)
 
     N = length(z) - 1
 
-    workset.S .= Ŝ
-    workset.P .= P̂
-    workset.M .= M̂
-
-    workset.s .= Ŝ * θ̂ + M̂' * x̂
-    workset.p .= M̂ * θ̂ + P̂ * x̂
-
-    s2, p2 = copy(workset.s), copy(workset.p)
-    S2, P2, M2 = copy(workset.S), copy(workset.P), copy(workset.M)
+    workset.s .= workset.s0
+    workset.p .= workset.p0
+    workset.S .= workset.S0
+    workset.P .= workset.P0
+    workset.M .= workset.M0
 
     correct!(workset, system, z[1])
 
@@ -133,12 +150,12 @@ function smoothen(workset::Workset, system::System, Ŝ::Matrix, P̂::Matrix, M�
 
     for k in 1:N
         gθ[k], gx[k], g[k] = predict!(workset, system, c[k])
-        if k == 1
-            s2 .= workset.s
-            p2 .= workset.p
-            S2 .= workset.S
-            P2 .= workset.P
-            M2 .= workset.M
+        if advance && (k == 1)
+            workset.s0 .= workset.s
+            workset.p0 .= workset.p
+            workset.S0 .= workset.S
+            workset.P0 .= workset.P
+            workset.M0 .= workset.M
         end
         correct!(workset, system, z[k+1])
     end
@@ -153,7 +170,7 @@ function smoothen(workset::Workset, system::System, Ŝ::Matrix, P̂::Matrix, M�
         x[k] .= g[k] + gx[k] * x[k+1] + gθ[k] * θ
     end
 
-    return s2, p2, S2, P2, M2
+    return nothing
 end
 
 end
