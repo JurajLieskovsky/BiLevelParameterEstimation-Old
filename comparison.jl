@@ -153,28 +153,27 @@ post_workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
 MHE.smoothen(post_workset, post_system, P0, x0, zs, map(u_k -> B * u_k + G * θ, us))
 
 ## Joint smoother
-# joint_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
-# joint_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
+joint_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
+joint_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
 
-# S0 = zeros(2,2)
-# M0 = zeros(4,2)
-# θ0 = zeros(2)
-
-# JMHE.smoothen(post_workset, post_system, S0, P0, M0, x0, θ0, zs, map(u_k -> B * u_k, us))
+JMHE.smoothen(joint_workset, joint_system, S0, P0, M0, x0, θ0, zs, map(u_k -> B * u_k, us))
 
 ## Visualization
 plt = plot(layout=(6, 1))
 
 for i in 1:4
     plot!(plt, ylabel="Δx$i", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xIFs, xs), labels="IF", subplot=i)
+    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xIFs, xs), labels="IF", subplot=i)
     # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xMHEs, xs), labels="MHE", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], post_workset.x, xs), labels="SMTH", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xJMHEs, xs), labels="JMHE", subplot=i)
-    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], post_workset.x, xs), labels="SMTH", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], joint_workset.x, xs), labels="JSMTH", subplot=i)
 end
 
 for i in 1:2
-    plot!(plt, map(θk -> θk[i] - θ[i], θJMHEs), label="JMHE", ylabel="Δθ$i", subplot=4+i)
+    plot!(plt, ylabel="Δθ$i", subplot=4+i)
+    plot!(plt, map(θk -> θk[i] - θ[i], θJMHEs), label="JMHE", subplot=4+i)
+    hline!(plt, [joint_workset.θ[i] - θ[i]], label="JSMTH", subplot=4+i)
 end
 
 display(plt)

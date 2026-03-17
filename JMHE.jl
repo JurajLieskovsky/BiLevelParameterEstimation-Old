@@ -28,8 +28,9 @@ struct Workset{T}
     θ::Vector{T}
     x::Vector{Vector{T}}
 
-    l::Vector{Vector{T}}
-    L::Vector{Matrix{T}}
+    gθ::Vector{Matrix{T}}
+    gx::Vector{Matrix{T}}
+    g::Vector{Vector{T}}
 
     function Workset{T}(nθ::Int, nx::Int, N::Int) where {T}
         s = zeros(T, nθ)
@@ -42,10 +43,11 @@ struct Workset{T}
         θ = zeros(T, nθ)
         x = [zeros(T, nx) for _ in 1:N+1]
 
-        l = [zeros(T, nx) for _ in 1:N]
-        L = [zeros(T, nx, nx) for _ in 1:N]
+        gθ = [zeros(T, nx, nθ) for _ in 1:N]
+        gx = [zeros(T, nx, nx) for _ in 1:N]
+        g = [zeros(T, nx) for _ in 1:N]
 
-        return new{T}(nθ, nx, s, p, S, P, M, θ, x, l, L)
+        return new{T}(nθ, nx, s, p, S, P, M, θ, x, gθ, gx, g)
     end
 end
 
@@ -79,9 +81,15 @@ function predict!(workset, system, c)
     d = s - M' * invP * p
     e = c + A * invP * p
 
-    # 2. step
+    # Gains
 
     invE = inv(E)
+
+    gθ = invP * (A' * invE * F - M)
+    gx = -invP * A' * invE
+    g = invP * (p + A' * invE * e)
+
+    # 2. step
 
     S .= D - F' * invE * F
     P .= -invE
@@ -90,7 +98,7 @@ function predict!(workset, system, c)
     s .= d + F' * invE * e
     p .= -invE * e
 
-    return nothing
+    return gθ, gx, g
 end
 
 function recover_estimate(workset)
@@ -120,8 +128,10 @@ function smoothen(workset::Workset, system::System, Ŝ::Matrix, P̂::Matrix, M�
 
     correct!(workset, system, z[1])
 
+    @unpack gθ, gx, g = workset
+
     for k in 1:N
-        predict!(workset, system, c[k])
+        gθ[k], gx[k], g[k] = predict!(workset, system, c[k])
         # if k == 1
         #     p2 .= p
         #     P2 .= P
@@ -129,11 +139,15 @@ function smoothen(workset::Workset, system::System, Ŝ::Matrix, P̂::Matrix, M�
         correct!(workset, system, z[k+1])
     end
 
-    # x[N+1] .= P \ p
+    # Backward pass
+    @unpack θ, x = workset
+    rθ, rx = recover_estimate(workset)
+    θ .= rθ
+    x[N+1] .= rx
 
-    # for k in N:-1:1
-    #     x[k] .= l[k] + L[k] * x[k+1]
-    # end
+    for k in N:-1:1
+        x[k] .= g[k] + gx[k] * x[k+1] + gθ[k] * θ
+    end
 
     # return p2, P2
     return
