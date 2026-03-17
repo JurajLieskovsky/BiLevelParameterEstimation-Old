@@ -50,7 +50,11 @@ N = 500
 x = [0, 1e-1 * pi, 0, 0]
 
 ## Observer initialization
+S0 = 0 * Matrix{Float64}(I, 2, 2)
 P0 = 1e4 * Matrix{Float64}(I, 4, 4)
+M0 = zeros(4, 2)
+
+θ0 = zeros(2)
 x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 
 P = copy(P0)
@@ -60,31 +64,18 @@ p = P0 * x0
 PIF = copy(P0)
 xIF = copy(x0)
 
-### Moving horizon estimator
+### Moving horizon estimators
 M = 10
+
 mhe_system = MHE.System{Float64}(A, G, C, Q, R)
 mhe_workset = MHE.Workset{Float64}(CartPoleODE.nx, M)
 
-### Joint filter
-system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
-workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
-
-S0 = 0 * Matrix{Float64}(I, 2, 2)
-M0 = zeros(4, 2)
-θ0 = zeros(2)
-
-workset.S .= S0
-workset.P .= P0
-workset.M .= M0
-
-workset.s .= 0
-workset.p .= P0 * x0
+jmhe_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
+jmhe_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
 
 ## Initial correction
 z = C * x + cholesky(inv(R)).L * randn(2)
 IF.correct!(xIF, PIF, C, R, z)
-
-JMHE.correct!(workset, system, z)
 
 ## Rollout
 xs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
@@ -102,8 +93,6 @@ xs[1] .= x
 
 xIFs[1] .= xIF
 
-θJMHEs[1], xJMHEs[1] = JMHE.recover_estimate(workset)
-
 for k in 1:N
     # System step
     u = [1e-2]
@@ -114,49 +103,57 @@ for k in 1:N
     IF.predict!(xIF, PIF, A, G, Q, B * u + G * θ)
     IF.correct!(xIF, PIF, C, R, z)
 
-    # JMHE step
-    JMHE.predict!(workset, system, B * u)
-    JMHE.correct!(workset, system, z)
-
     # Data copy
     xs[k+1] .= x
     us[k] .= u
     zs[k+1] .= z
 
     xIFs[k+1] .= xIF
-    θJMHEs[k+1], xJMHEs[k+1] = JMHE.recover_estimate(workset)
 
     # MHE
     if k < M
         MHE.smoothen(mhe_workset, mhe_system, P0, x0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
+
+        # JMHE.smoothen(jmhe_workset, jmhe_system, S0, P0, M0, x0, θ0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
     elseif k == M
         res = MHE.smoothen(mhe_workset, mhe_system, P0, x0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
-        p .= res[1]
-        P .= res[2]
+        p .= res[1] # GET RID OF THIS !!!
+        P .= res[2] # GET RID OF THIS !!!
         xMHEs[1] .= mhe_workset.x[1]
+
+        # JMHE.smoothen(jmhe_workset, jmhe_system, S0, P0, M0, x0, θ0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
+        # xJMHEs[1] .= jmhe_workset.x[1]
+        # θJMHEs[1] .= jmhe_workset.x[1]
     else
         res = MHE.smoothen(mhe_workset, mhe_system, P, P \ p, zs[k+1-M:k+1], map(uk -> B * uk + G * θ, us[k+1-M:k]))
-        p .= res[1]
-        P .= res[2]
+        p .= res[1] # GET RID OF THIS !!!
+        P .= res[2] # GET RID OF THIS !!!
         xMHEs[k+1-M] .= mhe_workset.x[1]
+
+        # JMHE.smoothen(jmhe_workset, jmhe_system, S0, P0, M0, x0, θ0, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
+        # xJMHEs[k+1-M] .= jmhe_workset.x[1]
+        # θJMHEs[k+1-M] .= jmhe_workset.x[1]
     end
 end
 
 for k in 0:M
     xMHEs[N+1-k] .= mhe_workset.x[M+1-k]
+
+    # xJMHEs[N+1-k] .= jmhe_workset.x[M+1-k]
+    # θJMHEs[N+1-k] .= jmhe_workset.θ
 end
 
 ## Smoother
-post_system = MHE.System{Float64}(A, G, C, Q, R)
-post_workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
+smth_system = MHE.System{Float64}(A, G, C, Q, R)
+smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
 
-MHE.smoothen(post_workset, post_system, P0, x0, zs, map(u_k -> B * u_k + G * θ, us))
+MHE.smoothen(smth_workset, smth_system, P0, x0, zs, map(u_k -> B * u_k + G * θ, us))
 
 ## Joint smoother
-joint_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
-joint_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
+jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
+jsmth_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
 
-JMHE.smoothen(joint_workset, joint_system, S0, P0, M0, x0, θ0, zs, map(u_k -> B * u_k, us))
+JMHE.smoothen(jsmth_workset, jsmth_system, S0, P0, M0, x0, θ0, zs, map(u_k -> B * u_k, us))
 
 ## Visualization
 plt = plot(layout=(6, 1))
@@ -165,15 +162,15 @@ for i in 1:4
     plot!(plt, ylabel="Δx$i", subplot=i)
     # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xIFs, xs), labels="IF", subplot=i)
     # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xMHEs, xs), labels="MHE", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], post_workset.x, xs), labels="SMTH", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xJMHEs, xs), labels="JMHE", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], joint_workset.x, xs), labels="JSMTH", subplot=i)
+    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xJMHEs, xs), labels="JMHE", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="SMTH", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], jsmth_workset.x, xs), labels="JSMTH", subplot=i)
 end
 
 for i in 1:2
     plot!(plt, ylabel="Δθ$i", subplot=4+i)
-    plot!(plt, map(θk -> θk[i] - θ[i], θJMHEs), label="JMHE", subplot=4+i)
-    hline!(plt, [joint_workset.θ[i] - θ[i]], label="JSMTH", subplot=4+i)
+    # plot!(plt, map(θk -> θk[i] - θ[i], θJMHEs), label="JMHE", subplot=4+i)
+    hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="JSMTH", subplot=4+i)
 end
 
 display(plt)

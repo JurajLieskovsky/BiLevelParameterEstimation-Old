@@ -124,7 +124,8 @@ function smoothen(workset::Workset, system::System, Ŝ::Matrix, P̂::Matrix, M�
     workset.s .= Ŝ * θ̂ + M̂' * x̂
     workset.p .= M̂ * θ̂ + P̂ * x̂
 
-    # p2, P2 = copy(p), copy(P)
+    s2, p2 = copy(workset.s), copy(workset.p)
+    S2, P2, M2 = copy(workset.S), copy(workset.P), copy(workset.M)
 
     correct!(workset, system, z[1])
 
@@ -132,10 +133,13 @@ function smoothen(workset::Workset, system::System, Ŝ::Matrix, P̂::Matrix, M�
 
     for k in 1:N
         gθ[k], gx[k], g[k] = predict!(workset, system, c[k])
-        # if k == 1
-        #     p2 .= p
-        #     P2 .= P
-        # end
+        if k == 1
+            s2 .= workset.s
+            p2 .= workset.p
+            S2 .= workset.S
+            P2 .= workset.P
+            M2 .= workset.M
+        end
         correct!(workset, system, z[k+1])
     end
 
@@ -149,8 +153,7 @@ function smoothen(workset::Workset, system::System, Ŝ::Matrix, P̂::Matrix, M�
         x[k] .= g[k] + gx[k] * x[k+1] + gθ[k] * θ
     end
 
-    # return p2, P2
-    return
+    return s2, p2, S2, P2, M2
 end
 
 end
