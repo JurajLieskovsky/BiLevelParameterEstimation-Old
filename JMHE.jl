@@ -14,22 +14,44 @@ struct System{T}
     R::Matrix{T}
 end
 
+struct Distribution{T}
+    S::Matrix{T}
+    P::Matrix{T}
+    M::Matrix{T}
+
+    s::Vector{T}
+    p::Vector{T}
+
+    function Distribution{T}(nθ, nx) where {T}
+        S = zeros(T, nθ, nθ)
+        P = zeros(T, nx, nx)
+        M = zeros(T, nx, nθ)
+
+        s = zeros(T, nθ)
+        p = zeros(T, nx)
+
+        return new{T}(S, P, M, s, p)
+    end
+end
+
+function copy!(destination::Distribution, source::Distribution)
+    destination.S .= source.S
+    destination.P .= source.P
+    destination.M .= source.M
+
+    destination.s .= source.s
+    destination.p .= source.p
+
+    return nothing
+end
+
 struct Workset{T}
     nθ::Int
     nx::Int
     nw::Int
 
-    s::Vector{T}
-    p::Vector{T}
-    S::Matrix{T}
-    P::Matrix{T}
-    M::Matrix{T}
-
-    s0::Vector{T}
-    p0::Vector{T}
-    S0::Matrix{T}
-    P0::Matrix{T}
-    M0::Matrix{T}
+    H::Distribution{T}
+    H0::Distribution{T}
 
     θ::Vector{T}
     x::Vector{Vector{T}}
@@ -44,18 +66,6 @@ struct Workset{T}
     h::Vector{Vector{T}}
 
     function Workset{T}(nθ::Int, nx::Int, nw, N::Int) where {T}
-        s = zeros(T, nθ)
-        p = zeros(T, nx)
-        S = zeros(T, nθ, nθ)
-        P = zeros(T, nx, nx)
-        M = zeros(T, nx, nθ)
-
-        s0 = zeros(T, nθ)
-        p0 = zeros(T, nx)
-        S0 = zeros(T, nθ, nθ)
-        P0 = zeros(T, nx, nx)
-        M0 = zeros(T, nx, nθ)
-
         θ = zeros(T, nθ)
         x = [zeros(T, nx) for _ in 1:N+1]
         w = [zeros(T, nw) for _ in 1:N]
@@ -70,8 +80,8 @@ struct Workset{T}
 
         return new{T}(
             nθ, nx, nw,
-            s, p, S, P, M,
-            s0, p0, S0, P0, M0,
+            Distribution{T}(nθ, nx),
+            Distribution{T}(nθ, nx),
             θ, x, w,
             gθ, gx, g,
             hθ, hx, h
@@ -80,7 +90,7 @@ struct Workset{T}
 end
 
 function correct!(workset, system, z)
-    @unpack s, p, S, P, M = workset
+    @unpack s, p, S, P, M = workset.H
     @unpack C, Y, R = system
 
     s .= s + Y' * R * z
@@ -94,7 +104,7 @@ function correct!(workset, system, z)
 end
 
 function predict!(workset, system, c)
-    @unpack s, p, S, P, M = workset
+    @unpack s, p, S, P, M = workset.H
     @unpack A, G, X, Q = system
 
     invP = inv(P)
@@ -134,18 +144,21 @@ function predict!(workset, system, c)
 end
 
 function set_initial_conditions(workset, Ŝ::Matrix, P̂::Matrix, M̂::Matrix, x̂::Vector, θ̂::Vector)
-    workset.s0 .= Ŝ * θ̂ + M̂' * x̂
-    workset.p0 .= M̂ * θ̂ + P̂ * x̂
+    @unpack s, p, S, P, M = workset.H0
 
-    workset.S0 .= Ŝ
-    workset.P0 .= P̂
-    workset.M0 .= M̂
+    S .= Ŝ
+    P .= P̂
+    M .= M̂
+
+    s .= Ŝ * θ̂ + M̂' * x̂
+    p .= M̂ * θ̂ + P̂ * x̂
 
     return nothing
 end
 
 function recover_estimate(workset)
-    @unpack nθ, nx, S, P, M, s, p = workset
+    @unpack nθ, nx = workset
+    @unpack S, P, M, s, p = workset.H
 
     try
         sol = [S M'; M P] \ vcat(s, p)
@@ -160,12 +173,7 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
 
     N = length(z) - 1
 
-    workset.s .= workset.s0
-    workset.p .= workset.p0
-    workset.S .= workset.S0
-    workset.P .= workset.P0
-    workset.M .= workset.M0
-
+    copy!(workset.H, workset.H0)
     correct!(workset, system, z[1])
 
     @unpack gθ, gx, g = workset
@@ -174,11 +182,7 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     for k in 1:N
         gθ[k], gx[k], g[k], hθ[k], hx[k], h[k] = predict!(workset, system, c[k])
         if advance && (k == 1)
-            workset.s0 .= workset.s
-            workset.p0 .= workset.p
-            workset.S0 .= workset.S
-            workset.P0 .= workset.P
-            workset.M0 .= workset.M
+            copy!(workset.H0, workset.H)
         end
         correct!(workset, system, z[k+1])
     end
