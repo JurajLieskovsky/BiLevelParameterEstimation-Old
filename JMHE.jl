@@ -89,8 +89,8 @@ struct Workset{T}
     end
 end
 
-function correct!(workset, system, z)
-    @unpack s, p, S, P, M = workset.H
+function correct!(H, system, z)
+    @unpack s, p, S, P, M = H
     @unpack C, Y, R = system
 
     s .= s + Y' * R * z
@@ -103,8 +103,8 @@ function correct!(workset, system, z)
     return nothing
 end
 
-function predict!(workset, β, γ, system, c)
-    @unpack s, p, S, P, M = workset.H
+function predict!(H, β, γ, system, c)
+    @unpack s, p, S, P, M = H
     @unpack A, G, X, Q = system
 
     invP = inv(P)
@@ -174,14 +174,12 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     N = length(z) - 1
 
     copy!(workset.H, workset.H0)
-    correct!(workset, system, z[1])
+    correct!(workset.H, system, z[1])
 
     for k in 1:N
-        predict!(workset, workset.β[k], workset.γ[k], system, c[k])
-        if advance && (k == 1)
-            copy!(workset.H0, workset.H)
-        end
-        correct!(workset, system, z[k+1])
+        predict!(workset.H, workset.β[k], workset.γ[k], system, c[k])
+        (k == 1) && advance && copy!(workset.H0, workset.H)
+        correct!(workset.H, system, z[k+1])
     end
 
     # Backward pass
