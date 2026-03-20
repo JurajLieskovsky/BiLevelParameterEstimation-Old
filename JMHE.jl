@@ -17,6 +17,7 @@ end
 struct Workset{T}
     nθ::Int
     nx::Int
+    nw::Int
 
     s::Vector{T}
     p::Vector{T}
@@ -32,12 +33,17 @@ struct Workset{T}
 
     θ::Vector{T}
     x::Vector{Vector{T}}
+    w::Vector{Vector{T}}
 
     gθ::Vector{Matrix{T}}
     gx::Vector{Matrix{T}}
     g::Vector{Vector{T}}
 
-    function Workset{T}(nθ::Int, nx::Int, N::Int) where {T}
+    hθ::Vector{Matrix{T}}
+    hx::Vector{Matrix{T}}
+    h::Vector{Vector{T}}
+
+    function Workset{T}(nθ::Int, nx::Int, nw, N::Int) where {T}
         s = zeros(T, nθ)
         p = zeros(T, nx)
         S = zeros(T, nθ, nθ)
@@ -52,12 +58,24 @@ struct Workset{T}
 
         θ = zeros(T, nθ)
         x = [zeros(T, nx) for _ in 1:N+1]
+        w = [zeros(T, nw) for _ in 1:N]
 
         gθ = [zeros(T, nx, nθ) for _ in 1:N]
         gx = [zeros(T, nx, nx) for _ in 1:N]
         g = [zeros(T, nx) for _ in 1:N]
 
-        return new{T}(nθ, nx, s, p, S, P, M, s0, p0, S0, P0, M0, θ, x, gθ, gx, g)
+        hθ = [zeros(T, nw, nx) for _ in 1:N]
+        hx = [zeros(T, nw, nx) for _ in 1:N]
+        h = [zeros(T, nw) for _ in 1:N]
+
+        return new{T}(
+            nθ, nx, nw,
+            s, p, S, P, M,
+            s0, p0, S0, P0, M0,
+            θ, x, w,
+            gθ, gx, g,
+            hθ, hx, h
+        )
     end
 end
 
@@ -99,6 +117,10 @@ function predict!(workset, system, c)
     gx = -invP * A' * invE
     g = invP * (p + A' * invE * e)
 
+    hθ = invQ * G' * invE * F
+    hx = -invQ * G' * invE
+    h = invQ * G' * invE * e
+
     # 2. step
 
     S .= D - F' * invE * F
@@ -108,7 +130,7 @@ function predict!(workset, system, c)
     s .= d + F' * invE * e
     p .= -invE * e
 
-    return gθ, gx, g
+    return gθ, gx, g, hθ, hx, h
 end
 
 function set_initial_conditions(workset, Ŝ::Matrix, P̂::Matrix, M̂::Matrix, x̂::Vector, θ̂::Vector)
@@ -147,9 +169,10 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     correct!(workset, system, z[1])
 
     @unpack gθ, gx, g = workset
+    @unpack hθ, hx, h = workset
 
     for k in 1:N
-        gθ[k], gx[k], g[k] = predict!(workset, system, c[k])
+        gθ[k], gx[k], g[k], hθ[k], hx[k], h[k] = predict!(workset, system, c[k])
         if advance && (k == 1)
             workset.s0 .= workset.s
             workset.p0 .= workset.p
@@ -161,13 +184,15 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     end
 
     # Backward pass
-    @unpack θ, x = workset
+    @unpack θ, x, w = workset
+
     rθ, rx = recover_estimate(workset)
     θ .= rθ
     x[N+1] .= rx
 
     for k in N:-1:1
         x[k] .= g[k] + gx[k] * x[k+1] + gθ[k] * θ
+        w[k] .= h[k] + hx[k] * x[k+1] + hθ[k] * θ
     end
 
     return nothing

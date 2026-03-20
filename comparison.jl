@@ -72,7 +72,7 @@ mhe_workset = MHE.Workset{Float64}(CartPoleODE.nx, M)
 MHE.set_initial_conditions(mhe_workset, P0, x0)
 
 jmhe_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
-jmhe_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
+jmhe_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, 2, N)
 JMHE.set_initial_conditions(jmhe_workset, S0, P0, M0, x0, θ0) 
 
 ## Initial correction
@@ -98,7 +98,7 @@ xIFs[1] .= xIF
 for k in 1:N
     # System step
     u = [1e-2]
-    x .= A * x + B * u + G * cholesky(inv(Q)).L * randn(2) + G * θ
+    x .= A * x + B * u + G * cholesky(inv(Q)).L * randn(2) + X * θ
     z .= C * x + cholesky(inv(R)).L * randn(2)
 
     # IF step
@@ -141,7 +141,7 @@ MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + G * θ, us))
 
 ## Joint smoother
 jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
-jsmth_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, N)
+jsmth_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, 2, N)
 JMHE.set_initial_conditions(jsmth_workset, S0, P0, M0, x0, θ0) 
 
 JMHE.smoothen(jsmth_workset, jsmth_system, zs, map(u_k -> B * u_k, us))
@@ -162,6 +162,14 @@ for i in 1:2
     plot!(plt, ylabel="Δθ$i", subplot=4+i)
     plot!(plt, map(θk -> θk[i] - θ[i], θJMHEs), label="JMHE", subplot=4+i)
     hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="JSMTH", subplot=4+i)
+end
+
+
+max_error = 0
+
+for k in 1:N
+    res = A * jsmth_workset.x[k] + B * us[k] + G * jsmth_workset.w[k] + X * jsmth_workset.θ - jsmth_workset.x[k+1]
+    global max_error = max(max_error, maximum(abs.(res)))
 end
 
 display(plt)
