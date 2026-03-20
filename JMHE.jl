@@ -74,7 +74,7 @@ struct Workset{T}
         gx = [zeros(T, nx, nx) for _ in 1:N]
         g = [zeros(T, nx) for _ in 1:N]
 
-        hθ = [zeros(T, nw, nx) for _ in 1:N]
+        hθ = [zeros(T, nw, nθ) for _ in 1:N]
         hx = [zeros(T, nw, nx) for _ in 1:N]
         h = [zeros(T, nw) for _ in 1:N]
 
