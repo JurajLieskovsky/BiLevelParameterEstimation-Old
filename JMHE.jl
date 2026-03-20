@@ -45,6 +45,20 @@ function copy!(destination::Distribution, source::Distribution)
     return nothing
 end
 
+struct SweepTerms{T}
+    l::Vector{T}
+    lθ::Matrix{T}
+    lx::Matrix{T}
+
+    function SweepTerms{T}(n::Int, nθ::Int, nx::Int) where {T}
+        l = zeros(T, n)
+        lθ = zeros(T, n, nθ)
+        lx = zeros(T, n, nx)
+
+        return new{T}(l, lθ, lx)
+    end
+end
+
 struct Workset{T}
     nθ::Int
     nx::Int
@@ -57,35 +71,21 @@ struct Workset{T}
     x::Vector{Vector{T}}
     w::Vector{Vector{T}}
 
-    gθ::Vector{Matrix{T}}
-    gx::Vector{Matrix{T}}
-    g::Vector{Vector{T}}
-
-    hθ::Vector{Matrix{T}}
-    hx::Vector{Matrix{T}}
-    h::Vector{Vector{T}}
+    β::Vector{SweepTerms{T}}
+    γ::Vector{SweepTerms{T}}
 
     function Workset{T}(nθ::Int, nx::Int, nw, N::Int) where {T}
+        H = Distribution{T}(nθ, nx)
+        H0 = Distribution{T}(nθ, nx)
+
         θ = zeros(T, nθ)
         x = [zeros(T, nx) for _ in 1:N+1]
         w = [zeros(T, nw) for _ in 1:N]
 
-        gθ = [zeros(T, nx, nθ) for _ in 1:N]
-        gx = [zeros(T, nx, nx) for _ in 1:N]
-        g = [zeros(T, nx) for _ in 1:N]
+        β = [SweepTerms{T}(nx, nθ, nx) for _ in 1:N]
+        γ = [SweepTerms{T}(nθ, nθ, nx) for _ in 1:N]
 
-        hθ = [zeros(T, nw, nθ) for _ in 1:N]
-        hx = [zeros(T, nw, nx) for _ in 1:N]
-        h = [zeros(T, nw) for _ in 1:N]
-
-        return new{T}(
-            nθ, nx, nw,
-            Distribution{T}(nθ, nx),
-            Distribution{T}(nθ, nx),
-            θ, x, w,
-            gθ, gx, g,
-            hθ, hx, h
-        )
+        return new{T}(nθ, nx, nw, H, H0, θ, x, w, β, γ)
     end
 end
 
@@ -103,7 +103,7 @@ function correct!(workset, system, z)
     return nothing
 end
 
-function predict!(workset, system, c)
+function predict!(workset, β, γ, system, c)
     @unpack s, p, S, P, M = workset.H
     @unpack A, G, X, Q = system
 
@@ -123,13 +123,13 @@ function predict!(workset, system, c)
 
     invE = inv(E)
 
-    gθ = invP * (A' * invE * F - M)
-    gx = -invP * A' * invE
-    g = invP * (p + A' * invE * e)
+    β.lθ .= invP * (A' * invE * F - M)
+    β.lx .= -invP * A' * invE
+    β.l .= invP * (p + A' * invE * e)
 
-    hθ = invQ * G' * invE * F
-    hx = -invQ * G' * invE
-    h = invQ * G' * invE * e
+    γ.lθ .= invQ * G' * invE * F
+    γ.lx .= -invQ * G' * invE
+    γ.l .= invQ * G' * invE * e
 
     # 2. step
 
@@ -140,7 +140,7 @@ function predict!(workset, system, c)
     s .= d + F' * invE * e
     p .= -invE * e
 
-    return gθ, gx, g, hθ, hx, h
+    return nothing
 end
 
 function set_initial_conditions(workset, Ŝ::Matrix, P̂::Matrix, M̂::Matrix, x̂::Vector, θ̂::Vector)
@@ -176,11 +176,8 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     copy!(workset.H, workset.H0)
     correct!(workset, system, z[1])
 
-    @unpack gθ, gx, g = workset
-    @unpack hθ, hx, h = workset
-
     for k in 1:N
-        gθ[k], gx[k], g[k], hθ[k], hx[k], h[k] = predict!(workset, system, c[k])
+        predict!(workset, workset.β[k], workset.γ[k], system, c[k])
         if advance && (k == 1)
             copy!(workset.H0, workset.H)
         end
@@ -195,8 +192,8 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     x[N+1] .= rx
 
     for k in N:-1:1
-        x[k] .= g[k] + gx[k] * x[k+1] + gθ[k] * θ
-        w[k] .= h[k] + hx[k] * x[k+1] + hθ[k] * θ
+        x[k] .= workset.β[k].l + workset.β[k].lx * x[k+1] + workset.β[k].lθ * θ
+        w[k] .= workset.γ[k].l + workset.γ[k].lx * x[k+1] + workset.γ[k].lθ * θ
     end
 
     return nothing
