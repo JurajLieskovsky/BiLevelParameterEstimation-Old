@@ -80,7 +80,7 @@ end
 
 ## Non-parametric Smoother
 smth_system = MHE.System{Float64}(A, G, C, Q, R)
-smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, N)
+smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, N)
 MHE.set_initial_conditions(smth_workset, P0, x0)
 
 MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
@@ -105,6 +105,9 @@ for i in 1:2
     hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="JSMTH", subplot=4 + i)
 end
 
+display(plt)
+
+# Process back-substitution check
 max_error = 0
 
 for k in 1:N
@@ -114,5 +117,13 @@ end
 
 display(max_error)
 
-display(plt)
+# Measurement back-substitution check
+max_error = 0
+
+for k in 1:N
+    res = C * smth_workset.x[k] + smth_workset.v[k] - zs[k]
+    global max_error = max(max_error, maximum(abs.(res)))
+end
+
+display(max_error)
 

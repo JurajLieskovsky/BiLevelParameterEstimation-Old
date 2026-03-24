@@ -36,7 +36,7 @@ struct Workset{T}
     bck_x::Vector{BackSubstitution{T}}
     bck_w::Vector{BackSubstitution{T}}
 
-    function Workset{T}(nx::Int, nw::Int, M::Int) where {T}
+    function Workset{T}(nx::Int, nw::Int, nv::Int, M::Int) where {T}
         p = zeros(T, nx)
         P = zeros(T, nx, nx)
 
@@ -45,7 +45,7 @@ struct Workset{T}
 
         x = [zeros(T, nx) for _ in 1:M+1]
         w = [zeros(T, nw) for _ in 1:M]
-        v = [zeros(T, nx) for _ in 1:M+1]
+        v = [zeros(T, nv) for _ in 1:M+1]
 
         bck_x = [BackSubstitution{T}(nx, nx) for _ in 1:M]
         bck_w = [BackSubstitution{T}(nw, nx) for _ in 1:M]
@@ -91,7 +91,8 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
 
     N = length(z) - 1
 
-    @unpack p, P, p0, P0, x, w = workset
+    @unpack p, P, p0, P0 = workset
+    @unpack x, w, v = workset
     @unpack bck_x, bck_w = workset
     @unpack A, G, C, R, Q = system
 
@@ -114,6 +115,10 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     for k in N:-1:1
         x[k] .= bck_x[k].bias + bck_x[k].gain * x[k+1]
         w[k] .= bck_w[k].bias + bck_w[k].gain * x[k+1]
+    end
+
+    for k in 1:N+1
+        v[k] .= z[k] - C * x[k]
     end
 
     return nothing
