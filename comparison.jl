@@ -80,7 +80,7 @@ end
 
 ## Non-parametric Smoother
 smth_system = MHE.System{Float64}(A, G, C, Q, R)
-smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
+smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, N)
 MHE.set_initial_conditions(smth_workset, P0, x0)
 
 MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
@@ -107,10 +107,12 @@ end
 
 max_error = 0
 
-# for k in 1:N
-#     res = A * smth_workset.x[k] + B * us[k] + G * smth_workset.w[k] + X * θ - smth_workset.x[k+1]
-#     global max_error = max(max_error, maximum(abs.(res)))
-# end
+for k in 1:N
+    res = A * smth_workset.x[k] + B * us[k] + G * smth_workset.w[k] + X * θ - smth_workset.x[k+1]
+    global max_error = max(max_error, maximum(abs.(res)))
+end
+
+display(max_error)
 
 display(plt)
 
