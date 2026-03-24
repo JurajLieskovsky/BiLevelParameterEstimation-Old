@@ -5,9 +5,6 @@ using Plots
 
 using CartPoleODE
 
-include("IF.jl")
-using .IF
-
 include("MHE.jl")
 using .MHE
 
@@ -47,9 +44,13 @@ R = 1e4 * Matrix{Float64}(I, 2, 2)
 
 # Simulation
 N = 500
-x = [0, 1e-1 * pi, 0, 0]
 
-## Observer initialization
+## initial conditions
+### System
+x = [0, 1e-1 * pi, 0, 0]
+z = C * x
+
+### Estimation
 S0 = 0 * Matrix{Float64}(I, 2, 2)
 P0 = 1e4 * Matrix{Float64}(I, 4, 4)
 M0 = zeros(4, 2)
@@ -57,43 +58,13 @@ M0 = zeros(4, 2)
 θ0 = zeros(2)
 x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 
-P = copy(P0)
-p = P0 * x0
-
-### Information filter
-PIF = copy(P0)
-xIF = copy(x0)
-
-### Moving horizon estimators
-M = 10
-
-mhe_system = MHE.System{Float64}(A, G, C, Q, R)
-mhe_workset = MHE.Workset{Float64}(CartPoleODE.nx, M)
-MHE.set_initial_conditions(mhe_workset, P0, x0)
-
-jmhe_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
-jmhe_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, 2, N)
-JMHE.set_initial_conditions(jmhe_workset, S0, P0, M0, x0, θ0) 
-
-## Initial correction
-z = C * x + cholesky(inv(R)).L * randn(2)
-IF.correct!(xIF, PIF, C, R, z)
-
 ## Rollout
 xs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
 us = [zeros(CartPoleODE.nu) for _ in 1:N]
 zs = [zeros(2) for _ in 1:N+1]
 
-xIFs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
-xMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
-xJMHEs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
-
-θJMHEs = [zeros(2) for _ in 1:N+1]
-
 zs[1] .= z
 xs[1] .= x
-
-xIFs[1] .= xIF
 
 for k in 1:N
     # System step
@@ -101,43 +72,18 @@ for k in 1:N
     x .= A * x + B * u + G * cholesky(inv(Q)).L * randn(2) + X * θ
     z .= C * x + cholesky(inv(R)).L * randn(2)
 
-    # IF step
-    IF.predict!(xIF, PIF, A, G, Q, B * u + G * θ)
-    IF.correct!(xIF, PIF, C, R, z)
-
     # Data copy
     xs[k+1] .= x
     us[k] .= u
     zs[k+1] .= z
-
-    xIFs[k+1] .= xIF
-
-    # MHE
-    if k < M
-        MHE.smoothen(mhe_workset, mhe_system, zs[1:k+1], map(uk -> B * uk + G * θ, us[1:k]))
-        JMHE.smoothen(jmhe_workset, jmhe_system, zs[1:k+1], map(uk -> B * uk, us[1:k]))
-    else
-        MHE.smoothen(mhe_workset, mhe_system, zs[k+1-M:k+1], map(uk -> B * uk + G * θ, us[k+1-M:k]), true)
-        JMHE.smoothen(jmhe_workset, jmhe_system, zs[k+1-M:k+1], map(uk -> B * uk, us[k+1-M:k]), true)
-
-        xMHEs[k+1-M] .= mhe_workset.x[1]
-        xJMHEs[k+1-M] .= jmhe_workset.x[1]
-        θJMHEs[k+1-M] .= jmhe_workset.θ
-    end
 end
 
-for k in 0:M
-    xMHEs[N+1-k] .= mhe_workset.x[M+1-k]
-    xJMHEs[N+1-k] .= jmhe_workset.x[M+1-k]
-    θJMHEs[N+1-k] .= jmhe_workset.θ
-end
-
-## Smoother
+## Non-parametric Smoother
 smth_system = MHE.System{Float64}(A, G, C, Q, R)
 smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, N)
 MHE.set_initial_conditions(smth_workset, P0, x0)
 
-MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + G * θ, us))
+MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
 
 ## Joint smoother
 jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
@@ -151,26 +97,20 @@ plt = plot(layout=(6, 1))
 
 for i in 1:4
     plot!(plt, ylabel="Δx$i", subplot=i)
-    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xIFs, xs), labels="IF", subplot=i)
-    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xMHEs, xs), labels="MHE", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], xJMHEs, xs), labels="JMHE", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="SMTH", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], jsmth_workset.x, xs), labels="JSMTH", subplot=i)
 end
 
 for i in 1:2
     plot!(plt, ylabel="Δθ$i", subplot=4+i)
-    plot!(plt, map(θk -> θk[i] - θ[i], θJMHEs), label="JMHE", subplot=4+i)
     hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="JSMTH", subplot=4+i)
 end
 
-
 max_error = 0
 
-for k in 1:N
-    res = A * jsmth_workset.x[k] + B * us[k] + G * jsmth_workset.w[k] + X * jsmth_workset.θ - jsmth_workset.x[k+1]
-    global max_error = max(max_error, maximum(abs.(res)))
-end
+# for k in 1:N
+#     res = A * smth_workset.x[k] + B * us[k] + G * smth_workset.w[k] + X * θ - smth_workset.x[k+1]
+#     global max_error = max(max_error, maximum(abs.(res)))
+# end
 
 display(plt)
 
