@@ -11,6 +11,17 @@ struct System{T}
     R::Matrix{T}
 end
 
+struct BackSubstitution{T}
+    bias::Vector{T}
+    gain::Matrix{T}
+
+    function BackSubstitution{T}(n::Int, m::Int) where {T}
+        bias = zeros(T, n)
+        gain = zeros(T, n, m)
+        return new{T}(bias, gain)
+    end
+end
+
 struct Workset{T}
     p::Vector{T}
     P::Matrix{T}
@@ -18,9 +29,11 @@ struct Workset{T}
     p0::Vector{T}
     P0::Matrix{T}
 
-    l::Vector{Vector{T}}
-    L::Vector{Matrix{T}}
     x::Vector{Vector{T}}
+    w::Vector{Vector{T}}
+    v::Vector{Vector{T}}
+
+    bck_x::Vector{BackSubstitution{T}}
 
     function Workset{T}(nx::Int, M::Int) where {T}
         p = zeros(T, nx)
@@ -29,23 +42,25 @@ struct Workset{T}
         p0 = zeros(T, nx)
         P0 = zeros(T, nx, nx)
 
-        l = [zeros(T, nx) for _ in 1:M]
-        L = [zeros(T, nx, nx) for _ in 1:M]
         x = [zeros(T, nx) for _ in 1:M+1]
+        w = [zeros(T, nx) for _ in 1:M+1]
+        v = [zeros(T, nx) for _ in 1:M+1]
 
-        return new{T}(p, P, p0, P0, l, L, x)
+        bck_x = [BackSubstitution{T}(nx, nx) for _ in 1:M]
+
+        return new{T}(p, P, p0, P0, x, w, v, bck_x)
     end
 end
 
-function predict!(p, P, l, L, A, G, Q, c)
+function predict!(p, P, bck_x, A, G, Q, c)
     e = copy(p)
     invE = inv(P)
 
     P .= inv(A * invE * A' + G * inv(Q) * G')
     p .= P * (c + A * invE * p)
 
-    l .= invE * (e - A' * p)
-    L .= invE * A' * P
+    bck_x.bias .= invE * (e - A' * p)
+    bck_x.gain .= invE * A' * P
 
     return nothing
 end
@@ -66,7 +81,7 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
 
     N = length(z) - 1
 
-    @unpack p, P, p0, P0, l, L, x = workset
+    @unpack p, P, p0, P0, x, bck_x = workset
     @unpack A, G, C, R, Q = system
 
     p .= p0
@@ -75,7 +90,7 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     correct!(p, P, C, R, z[1])
 
     for k in 1:N
-        predict!(p, P, l[k], L[k], A, G, Q, c[k])
+        predict!(p, P, bck_x[k], A, G, Q, c[k])
         if advance && (k == 1)
             p0 .= p
             P0 .= P
@@ -86,7 +101,7 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     x[N+1] .= P \ p
 
     for k in N:-1:1
-        x[k] .= l[k] + L[k] * x[k+1]
+        x[k] .= bck_x[k].bias + bck_x[k].gain * x[k+1]
     end
 
     return nothing
