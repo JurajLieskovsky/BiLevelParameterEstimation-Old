@@ -36,7 +36,7 @@ C = hcat(Matrix{Float64}(I, 2, 2), zeros(2, 2))
 
 θ = 1e-2 * ones(2)
 X = copy(G)
-Y = zeros(2,2)
+Y = zeros(2, 2)
 
 # Noise model
 Q = 1e5 * Matrix{Float64}(I, 2, 2)
@@ -88,7 +88,7 @@ MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
 ## Joint smoother
 jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
 jsmth_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, 2, N)
-JMHE.set_initial_conditions(jsmth_workset, S0, P0, M0, x0, θ0) 
+JMHE.set_initial_conditions(jsmth_workset, S0, P0, M0, x0, θ0)
 
 JMHE.smoothen(jsmth_workset, jsmth_system, zs, map(u_k -> B * u_k, us))
 
@@ -101,8 +101,8 @@ for i in 1:4
 end
 
 for i in 1:2
-    plot!(plt, ylabel="Δθ$i", subplot=4+i)
-    hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="JSMTH", subplot=4+i)
+    plot!(plt, ylabel="Δθ$i", subplot=4 + i)
+    hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="JSMTH", subplot=4 + i)
 end
 
 max_error = 0
