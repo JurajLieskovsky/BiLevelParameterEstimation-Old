@@ -2,6 +2,7 @@ using Revise
 using LinearAlgebra
 using ForwardDiff
 using Plots
+using ForwardDiff
 
 using CartPoleODE
 
@@ -85,6 +86,31 @@ MHE.set_initial_conditions(smth_workset, P0, x0)
 
 MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
 
+# Algorithmic Sensitivity
+sensitivity_system = MHE.System{Float64}(A, G, C, Q, R)
+sensitivity_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, 2, N)
+MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4,2))
+
+MHE.smoothen(sensitivity_workset, sensitivity_system, [-Y for _ in 1:N+1], [X for _ in 1:N])
+
+# Autodiff sensitivity
+function Smoother(P0, x0, zs, us, θ, i)
+    smth_workset = MHE.Workset{eltype(θ)}(CartPoleODE.nx, 2, 2, N)
+    MHE.set_initial_conditions(smth_workset, P0, x0)
+    MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
+    return smth_workset.x[i]
+end
+
+# Sensitivity check
+max_error = 0
+
+for i in 1:N+1
+    jac_x = ForwardDiff.jacobian(θ -> Smoother(P0, x0, zs, us, θ, i), zeros(2))
+    global max_error = max(max_error,maximum(abs.(jac_x - sensitivity_workset.x[i])))
+end
+
+display(max_error)
+
 ## Joint smoother
 jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
 jsmth_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, 2, N)
@@ -118,8 +144,6 @@ end
 display(max_error)
 
 # Measurement back-substitution check
-max_error = 0
-
 for k in 1:N
     res = C * smth_workset.x[k] + smth_workset.v[k] - zs[k]
     global max_error = max(max_error, maximum(abs.(res)))

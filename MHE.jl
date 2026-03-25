@@ -12,46 +12,69 @@ struct System{T}
 end
 
 struct BackSubstitution{T}
-    bias::Vector{T}
+    bias::Union{Vector{T},Matrix{T}}
     gain::Matrix{T}
+end
 
-    function BackSubstitution{T}(n::Int, m::Int) where {T}
-        bias = zeros(T, n)
-        gain = zeros(T, n, m)
-        return new{T}(bias, gain)
-    end
+function BackSubstitution{T}(n::Int, m::Int) where {T}
+    bias = zeros(T, n)
+    gain = zeros(T, n, m)
+    return BackSubstitution{T}(bias, gain)
+end
+
+function BackSubstitution{T}(n::Int, m::Int, l::Int) where {T}
+    bias = zeros(T, n, l)
+    gain = zeros(T, n, m)
+    return BackSubstitution{T}(bias, gain)
 end
 
 struct Workset{T}
-    p::Vector{T}
+    p::Union{Vector{T},Matrix{T}}
     P::Matrix{T}
 
-    p0::Vector{T}
+    p0::Union{Vector{T},Matrix{T}}
     P0::Matrix{T}
 
-    x::Vector{Vector{T}}
-    w::Vector{Vector{T}}
-    v::Vector{Vector{T}}
+    x::Vector{Union{Vector{T},Matrix{T}}}
+    w::Vector{Union{Vector{T},Matrix{T}}}
+    v::Vector{Union{Vector{T},Matrix{T}}}
 
     bck_x::Vector{BackSubstitution{T}}
     bck_w::Vector{BackSubstitution{T}}
+end
 
-    function Workset{T}(nx::Int, nw::Int, nv::Int, M::Int) where {T}
-        p = zeros(T, nx)
-        P = zeros(T, nx, nx)
+function Workset{T}(nx::Int, nw::Int, nv::Int, M::Int) where {T}
+    p = zeros(T, nx)
+    P = zeros(T, nx, nx)
 
-        p0 = zeros(T, nx)
-        P0 = zeros(T, nx, nx)
+    p0 = zeros(T, nx)
+    P0 = zeros(T, nx, nx)
 
-        x = [zeros(T, nx) for _ in 1:M+1]
-        w = [zeros(T, nw) for _ in 1:M]
-        v = [zeros(T, nv) for _ in 1:M+1]
+    x = [zeros(T, nx) for _ in 1:M+1]
+    w = [zeros(T, nw) for _ in 1:M]
+    v = [zeros(T, nv) for _ in 1:M+1]
 
-        bck_x = [BackSubstitution{T}(nx, nx) for _ in 1:M]
-        bck_w = [BackSubstitution{T}(nw, nx) for _ in 1:M]
+    bck_x = [BackSubstitution{T}(nx, nx) for _ in 1:M]
+    bck_w = [BackSubstitution{T}(nw, nx) for _ in 1:M]
 
-        return new{T}(p, P, p0, P0, x, w, v, bck_x, bck_w)
-    end
+    return Workset{T}(p, P, p0, P0, x, w, v, bck_x, bck_w)
+end
+
+function Workset{T}(nx::Int, nw::Int, nv::Int, nθ::Int, M::Int) where {T}
+    p = zeros(T, nx, nθ)
+    P = zeros(T, nx, nx)
+
+    p0 = zeros(T, nx, nθ)
+    P0 = zeros(T, nx, nx)
+
+    x = [zeros(T, nx, nθ) for _ in 1:M+1]
+    w = [zeros(T, nw, nθ) for _ in 1:M]
+    v = [zeros(T, nv, nθ) for _ in 1:M+1]
+
+    bck_x = [BackSubstitution{T}(nx, nx, nθ) for _ in 1:M]
+    bck_w = [BackSubstitution{T}(nw, nx, nθ) for _ in 1:M]
+
+    return Workset{T}(p, P, p0, P0, x, w, v, bck_x, bck_w)
 end
 
 function predict!(p, P, bck_x, bck_w, A, G, Q, c)
@@ -81,7 +104,7 @@ function correct!(p, P, C, R, z)
     return nothing
 end
 
-function set_initial_conditions(workset, P̂::Matrix, x̂::Vector)
+function set_initial_conditions(workset, P̂::Matrix, x̂::Union{Vector,Matrix})
     workset.P0 .= P̂
     workset.p0 .= P̂ * x̂
 end
