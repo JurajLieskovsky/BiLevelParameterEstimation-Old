@@ -3,9 +3,6 @@ using LinearAlgebra
 using ForwardDiff
 using Plots
 using ForwardDiff
-using JuMP
-
-import Ipopt
 
 using CartPoleODE
 
@@ -14,6 +11,9 @@ using .MHE
 
 include("JMHE.jl")
 using .JMHE
+
+include("UpperLevel.jl")
+using .UpperLevel
 
 # Parameters of the cart-pole system
 cartpole = CartPoleODE.Model(9.81, 1, 0.1, 0.2)
@@ -83,68 +83,8 @@ for k in 1:N
 end
 
 # Bilevel optimization
-struct OptimizationParameters
-    θ
-    P0
-    Q
-    R
-    x̄
-    w̄
-    v̄
-    dxdθ
-    dwdθ
-    dvdθ
-end
-
-function initialize_optimization(nx, nw, nv, nθ)
-    model = JuMP.Model(Ipopt.Optimizer)
-
-    @variable(model, P0[1:nx,1:nx] in Parameter(0.0))
-    @variable(model, Q[1:nw, 1:nw] in Parameter(0.0))
-    @variable(model, R[1:nv, 1:nv] in Parameter(0.0))
-
-    @variable(model, x̄[1:nx] in Parameter(0.0))
-    @variable(model, w̄[1:nw, 1:N] in Parameter(0.0))
-    @variable(model, v̄[1:nv, 1:N+1] in Parameter(0.0))
-
-    @variable(model, dxdθ[1:nx, 1:nθ] in Parameter(0.0))
-    @variable(model, dwdθ[1:nw, 1:nθ, 1:N] in Parameter(0.0))
-    @variable(model, dvdθ[1:nv, 1:nθ, 1:N+1] in Parameter(0.0))
-
-    @variable(model, θ[1:2])
-
-    x0 = x̄ + dxdθ * θ
-    w = [w̄[:, k] + dwdθ[:, :, k] * θ for k in 1:N]
-    v = [v̄[:, k] + dvdθ[:, :, k] * θ for k in 1:N+1]
-
-    @objective(model, Min, (x0 - x0)' * P0 * (x0 - x0) + sum(w[k]' * Q * w[k] for k in 1:N) + sum(v[k]' * R * v[k] for k in 1:N+1))
-
-    parameters = OptimizationParameters(θ, P0, Q, R, x̄, w̄, v̄, dxdθ, dwdθ, dvdθ)
-
-    return model, parameters
-end
-
-function update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
-    set_parameter_value.(parameters.P0, P0)
-    set_parameter_value.(parameters.Q, Q)
-    set_parameter_value.(parameters.R, R)
-
-    set_parameter_value.(parameters.x̄, pre_workset.x[1])
-    set_parameter_value.(parameters.dxdθ, sensitivity_workset.x[1])
-
-    for k in 1:N
-        set_parameter_value.(parameters.w̄[:, k], pre_workset.w[k])
-        set_parameter_value.(parameters.dwdθ[:, :, k], sensitivity_workset.w[k])
-    end
-
-    for k in 1:N+1
-        set_parameter_value.(parameters.v̄[:, k], pre_workset.v[k])
-        set_parameter_value.(parameters.dvdθ[:, :, k], sensitivity_workset.v[k])
-    end
-end
-
 # Model
-model, parameters = initialize_optimization(4, 2, 2, 2)
+model, parameters = UpperLevel.initialize_optimization(4, 2, 2, 2, N)
 
 ## Initial smoother solve
 pre_system = MHE.System{Float64}(A, G, C, Q, R)
@@ -161,10 +101,10 @@ MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
 MHE.smoothen(sensitivity_workset, sensitivity_system, [-Y for _ in 1:N+1], [X for _ in 1:N])
 
 ## Optimization over θ
-update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
-optimize!(model)
+UpperLevel.update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
+UpperLevel.JuMP.optimize!(model)
 
-θ_optimal = value.(parameters.θ)
+θ_optimal = UpperLevel.JuMP.value.(parameters.θ)
 x_optimal = map((x, dxdθ) -> x + dxdθ * θ_optimal, pre_workset.x, sensitivity_workset.x)
 
 # Joint smoother
