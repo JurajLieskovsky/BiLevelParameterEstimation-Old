@@ -5,6 +5,8 @@ using Plots
 using ForwardDiff
 using JuMP
 
+import Ipopt
+
 using CartPoleODE
 
 include("MHE.jl")
@@ -91,27 +93,77 @@ MHE.smoothen(pre_workset, pre_system, zs, map(u_k -> B * u_k, us))
 ## Sensitivity with respect to θ
 sensitivity_system = MHE.System{Float64}(A, G, C, Q, R)
 sensitivity_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, 2, N)
-MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4,2))
+MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
 
 MHE.smoothen(sensitivity_workset, sensitivity_system, [-Y for _ in 1:N+1], [X for _ in 1:N])
 
 ## Optimization over θ
-using Clarabel
-model = JuMP.Model(Clarabel.Optimizer)
+struct OptimizationParameters
+    θ
+    P0
+    Q
+    R
+    x̄
+    w̄
+    v̄
+    dxdθ
+    dwdθ
+    dvdθ
+end
 
-@variable(model, θ_opt[1:2])
+function initialize_optimization(nx, nw, nv, nθ)
+    model = JuMP.Model(Ipopt.Optimizer)
 
-x_opt = map((x,dxdθ) -> x + dxdθ * θ_opt, pre_workset.x, sensitivity_workset.x)
-w_opt = map((w,dwdθ) -> w + dwdθ * θ_opt, pre_workset.w, sensitivity_workset.w)
-v_opt = map((v,dvdθ) -> v + dvdθ * θ_opt, pre_workset.v, sensitivity_workset.v)
+    @variable(model, P0[1:nx,1:nx] in Parameter(0.0))
+    @variable(model, Q[1:nw, 1:nw] in Parameter(0.0))
+    @variable(model, R[1:nv, 1:nv] in Parameter(0.0))
 
-@objective(model, Min, (x_opt[1] - x0)' * P0 * (x_opt[1] - x0) + sum(w_opt[k]' * Q * w_opt[k] for k in 1:N) + sum(v_opt[k]' * R * v_opt[k] for k in 1:N+1))
+    @variable(model, x̄[1:nx] in Parameter(0.0))
+    @variable(model, w̄[1:nw, 1:N] in Parameter(0.0))
+    @variable(model, v̄[1:nv, 1:N+1] in Parameter(0.0))
 
+    @variable(model, dxdθ[1:nx, 1:nθ] in Parameter(0.0))
+    @variable(model, dwdθ[1:nw, 1:nθ, 1:N] in Parameter(0.0))
+    @variable(model, dvdθ[1:nv, 1:nθ, 1:N+1] in Parameter(0.0))
+
+    @variable(model, θ[1:2])
+
+    x0 = x̄ + dxdθ * θ
+    w = [w̄[:, k] + dwdθ[:, :, k] * θ for k in 1:N]
+    v = [v̄[:, k] + dvdθ[:, :, k] * θ for k in 1:N+1]
+
+    @objective(model, Min, (x0 - x0)' * P0 * (x0 - x0) + sum(w[k]' * Q * w[k] for k in 1:N) + sum(v[k]' * R * v[k] for k in 1:N+1))
+
+    parameters = OptimizationParameters(θ, P0, Q, R, x̄, w̄, v̄, dxdθ, dwdθ, dvdθ)
+
+    return model, parameters
+end
+
+function update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
+    set_parameter_value.(parameters.P0, P0)
+    set_parameter_value.(parameters.Q, Q)
+    set_parameter_value.(parameters.R, R)
+
+    set_parameter_value.(parameters.x̄, pre_workset.x[1])
+    set_parameter_value.(parameters.dxdθ, sensitivity_workset.x[1])
+
+    for k in 1:N
+        set_parameter_value.(parameters.w̄[:, k], pre_workset.w[k])
+        set_parameter_value.(parameters.dwdθ[:, :, k], sensitivity_workset.w[k])
+    end
+
+    for k in 1:N+1
+        set_parameter_value.(parameters.v̄[:, k], pre_workset.v[k])
+        set_parameter_value.(parameters.dvdθ[:, :, k], sensitivity_workset.v[k])
+    end
+end
+
+model, parameters = initialize_optimization(4, 2, 2, 2)
+update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
 optimize!(model)
 
-x_res = value.(x_opt)
-w_res = value.(w_opt)
-v_res = value.(v_opt)
+θ_optimal = value.(parameters.θ)
+x_optimal = map((x, dxdθ) -> x + dxdθ * θ_optimal, pre_workset.x, sensitivity_workset.x)
 
 # Joint smoother
 jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
@@ -133,14 +185,14 @@ plt = plot(layout=(6, 1))
 for i in 1:4
     plot!(plt, ylabel="Δx$i", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], jsmth_workset.x, xs), labels="Joint", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_res, xs), labels="Bilevel", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_optimal, xs), labels="Bilevel", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="Ref", subplot=i)
 end
 
 for i in 1:2
     plot!(plt, ylabel="Δθ$i", subplot=4 + i)
     hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="Joint", subplot=4 + i)
-    hline!(plt, [value(θ_opt[i]) - θ[i]], label="Bilevel", subplot=4 + i)
+    hline!(plt, [θ_optimal[i] - θ[i]], label="Bilevel", subplot=4 + i)
 end
 
 display(plt)
