@@ -83,21 +83,6 @@ for k in 1:N
 end
 
 # Bilevel optimization
-## Initial smoother solve
-pre_system = MHE.System{Float64}(A, G, C, Q, R)
-pre_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, N)
-MHE.set_initial_conditions(pre_workset, P0, x0)
-
-MHE.smoothen(pre_workset, pre_system, zs, map(u_k -> B * u_k, us))
-
-## Sensitivity with respect to θ
-sensitivity_system = MHE.System{Float64}(A, G, C, Q, R)
-sensitivity_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, 2, N)
-MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
-
-MHE.smoothen(sensitivity_workset, sensitivity_system, [-Y for _ in 1:N+1], [X for _ in 1:N])
-
-## Optimization over θ
 struct OptimizationParameters
     θ
     P0
@@ -158,7 +143,24 @@ function update_optimization!(parameters, pre_workset, sensitivity_workset, P0, 
     end
 end
 
+# Model
 model, parameters = initialize_optimization(4, 2, 2, 2)
+
+## Initial smoother solve
+pre_system = MHE.System{Float64}(A, G, C, Q, R)
+pre_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, N)
+MHE.set_initial_conditions(pre_workset, P0, x0)
+
+MHE.smoothen(pre_workset, pre_system, zs, map(u_k -> B * u_k, us))
+
+## Sensitivity with respect to θ
+sensitivity_system = MHE.System{Float64}(A, G, C, Q, R)
+sensitivity_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, 2, N)
+MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
+
+MHE.smoothen(sensitivity_workset, sensitivity_system, [-Y for _ in 1:N+1], [X for _ in 1:N])
+
+## Optimization over θ
 update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
 optimize!(model)
 
