@@ -80,14 +80,7 @@ for k in 1:N
     zs[k+1] .= z
 end
 
-## Non-parametric Smoother
-smth_system = MHE.System{Float64}(A, G, C, Q, R)
-smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, N)
-MHE.set_initial_conditions(smth_workset, P0, x0)
-
-MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
-
-# Algorithmic Sensitivity
+# Bilevel optimization
 ## Initial smoother solve
 pre_system = MHE.System{Float64}(A, G, C, Q, R)
 pre_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, N)
@@ -103,7 +96,6 @@ MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4,2))
 MHE.smoothen(sensitivity_workset, sensitivity_system, [-Y for _ in 1:N+1], [X for _ in 1:N])
 
 ## Optimization over θ
-# using OSQP
 using Clarabel
 model = JuMP.Model(Clarabel.Optimizer)
 
@@ -121,65 +113,34 @@ x_res = value.(x_opt)
 w_res = value.(w_opt)
 v_res = value.(v_opt)
 
-# Autodiff sensitivity
-#= function Smoother(P0, x0, zs, us, θ, i)
-    smth_workset = MHE.Workset{eltype(θ)}(CartPoleODE.nx, 2, 2, N)
-    MHE.set_initial_conditions(smth_workset, P0, x0)
-    MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
-    return smth_workset.x[i]
-end =#
-
-# Sensitivity check
-#= max_error = 0
-
-for i in 1:N+1
-    jac_x = ForwardDiff.jacobian(θ -> Smoother(P0, x0, zs, us, θ, i), zeros(2))
-    global max_error = max(max_error,maximum(abs.(jac_x - sensitivity_workset.x[i])))
-end
-
-display(max_error) =#
-
-## Joint smoother
+# Joint smoother
 jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
 jsmth_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, 2, N)
 JMHE.set_initial_conditions(jsmth_workset, S0, P0, M0, x0, θ0)
 
 JMHE.smoothen(jsmth_workset, jsmth_system, zs, map(u_k -> B * u_k, us))
 
-## Visualization
+# Non-parametric Smoother (reference)
+smth_system = MHE.System{Float64}(A, G, C, Q, R)
+smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, N)
+MHE.set_initial_conditions(smth_workset, P0, x0)
+
+MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
+
+# Visualization
 plt = plot(layout=(6, 1))
 
 for i in 1:4
     plot!(plt, ylabel="Δx$i", subplot=i)
-    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="SMTH", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], jsmth_workset.x, xs), labels="JSMTH", subplot=i)
-    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], pre_workset.x, xs), labels="PRE", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_res, xs), labels="POST", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], jsmth_workset.x, xs), labels="Joint", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_res, xs), labels="Bilevel", subplot=i)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="Ref", subplot=i)
 end
 
 for i in 1:2
     plot!(plt, ylabel="Δθ$i", subplot=4 + i)
-    hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="JSMTH", subplot=4 + i)
-    hline!(plt, [value(θ_opt[i]) - θ[i]], label="POST", subplot=4 + i)
+    hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="Joint", subplot=4 + i)
+    hline!(plt, [value(θ_opt[i]) - θ[i]], label="Bilevel", subplot=4 + i)
 end
 
 display(plt)
-
-# Process back-substitution check
-max_error = 0
-
-for k in 1:N
-    res = A * smth_workset.x[k] + B * us[k] + G * smth_workset.w[k] + X * θ - smth_workset.x[k+1]
-    global max_error = max(max_error, maximum(abs.(res)))
-end
-
-display(max_error)
-
-# Measurement back-substitution check
-for k in 1:N
-    res = C * smth_workset.x[k] + smth_workset.v[k] - zs[k]
-    global max_error = max(max_error, maximum(abs.(res)))
-end
-
-display(max_error)
-
