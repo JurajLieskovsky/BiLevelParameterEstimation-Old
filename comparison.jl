@@ -13,9 +13,9 @@ using .JMHE
 include("UpperLevel.jl")
 using .UpperLevel
 
-h = 1e-2
-A(θ) = Matrix{Float64}(I, 4, 4) + h * [zeros(2,2) Matrix{Float64}(I, 2, 2); -Matrix{Float64}(I, 2, 2) -diagm(θ)] 
-dfdθ(x) = vcat(zeros(2,2), -h * diagm(x[3:4]))
+h = 1e-1
+A(θ) = Matrix{Float64}(I, 4, 4) + h * [zeros(2, 2) Matrix{Float64}(I, 2, 2); -Matrix{Float64}(I, 2, 2) -diagm(θ)]
+dfdθ(x) = vcat(zeros(2, 2), -h * diagm(x[3:4]))
 
 @assert begin
     θ_rand = rand(2)
@@ -26,7 +26,7 @@ dfdθ(x) = vcat(zeros(2,2), -h * diagm(x[3:4]))
     t1 & t2
 end
 
-B = vcat(zeros(2,2), Matrix{Float64}(I, 2, 2))
+B = vcat(zeros(2, 2), Matrix{Float64}(I, 2, 2))
 C = hcat(Matrix{Float64}(I, 2, 2), zeros(2, 2))
 G = vcat(zeros(2, 2), Matrix{Float64}(I, 2, 2))
 
@@ -79,42 +79,55 @@ MHE.set_initial_conditions(smth_workset, P0, x0)
 MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k, us))
 
 # Bilevel optimization
-#= # Model
+θ_optimal = zeros(2)
+
+## One solve with initial guess parameters
+before_system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
+before_workset = MHE.Workset{Float64}(4, 2, 2, N)
+MHE.set_initial_conditions(before_workset, P0, x0)
+
+## Model
 model, parameters = UpperLevel.initialize_optimization(4, 2, 2, 2, N)
 
-## Initial smoother solve
-pre_system = MHE.System{Float64}(A, G, C, Q, R)
-pre_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, N)
-MHE.set_initial_conditions(pre_workset, P0, x0)
+for i in 1:11
+    # Initial smoother solve
+    pre_system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
+    pre_workset = MHE.Workset{Float64}(4, 2, 2, N)
+    MHE.set_initial_conditions(pre_workset, P0, x0)
 
-MHE.smoothen(pre_workset, pre_system, zs, map(u_k -> B * u_k, us))
+    MHE.smoothen(pre_workset, pre_system, zs, map(u_k -> B * u_k, us))
 
-## Sensitivity with respect to θ
-sensitivity_system = MHE.System{Float64}(A, G, C, Q, R)
-sensitivity_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, 2, N)
-MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
+    # Sensitivity with respect to θ
+    sensitivity_system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
+    sensitivity_workset = MHE.Workset{Float64}(4, 2, 2, 2, N)
+    MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
 
-MHE.smoothen(sensitivity_workset, sensitivity_system, [zeros(2,2) for _ in 1:N+1], [X for _ in 1:N])
+    MHE.smoothen(sensitivity_workset, sensitivity_system, [zeros(2, 2) for _ in 1:N+1], [dfdθ(pre_workset.x[k]) for k in 1:N])
 
-## Optimization over θ
-UpperLevel.update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
-UpperLevel.JuMP.optimize!(model)
+    # Optimization over θ
+    UpperLevel.update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
+    UpperLevel.JuMP.optimize!(model)
 
-θ_optimal = UpperLevel.JuMP.value.(parameters.θ)
-x_optimal = map((x, dxdθ) -> x + dxdθ * θ_optimal, pre_workset.x, sensitivity_workset.x) =#
+    θ_optimal .= UpperLevel.JuMP.value.(parameters.θ)
+    display(θ_optimal)
 
-# Visualization
-plt = plot(layout=(6, 1))
+    # Visualization
+    plt = plot(layout=(6, 1))
 
-for i in 1:4
-    plot!(plt, ylabel="Δx$i", subplot=i)
-    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_optimal, xs), labels="Bilevel", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="Ref", subplot=i)
+    x_optimal = map((x, dxdθ) -> x + dxdθ * θ_optimal, pre_workset.x, sensitivity_workset.x)
+
+    for i in 1:4
+        plot!(plt, ylabel="Δx$i", subplot=i)
+        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], before_workset.x, xs), labels="Initial", subplot=i, ls=:solid)
+        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_optimal, xs), labels="Optimized", subplot=i, ls=:solid)
+        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
+    end
+
+    for i in 1:2
+        plot!(plt, ylabel="Δθ$i", subplot=4 + i)
+        hline!(plt, [θ[i]], label="Real", subplot=4 + i)
+        hline!(plt, [θ_optimal[i]], label="Optimized", subplot=4 + i)
+    end
+
+    display(plt)
 end
-
-for i in 1:2
-    plot!(plt, ylabel="Δθ$i", subplot=4 + i)
-    # hline!(plt, [θ_optimal[i] - θ[i]], label="Bilevel", subplot=4 + i)
-end
-
-display(plt)
