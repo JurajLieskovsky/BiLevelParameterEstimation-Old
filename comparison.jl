@@ -72,11 +72,11 @@ for k in 1:N
 end
 
 ## Non-parametric Smoother (reference)
-smth_system = MHE.System{Float64}(A(θ), G, C, Q, R)
-smth_workset = MHE.Workset{Float64}(4, 2, 2, N)
-MHE.set_initial_conditions(smth_workset, P0, x0)
+reference_system = MHE.System{Float64}(A(θ), G, C, Q, R)
+reference_workset = MHE.Workset{Float64}(4, 2, 2, N)
+MHE.set_initial_conditions(reference_workset, P0, x0)
 
-MHE.smoothen(smth_workset, smth_system, zs, cs)
+MHE.smoothen(reference_workset, reference_system, zs, cs)
 
 function evaluate(P0, Q, R, x, w, v)
     (x[1] - x0)' * P0 * (x[1] - x0) + mapreduce(wk -> wk' * Q * wk, +, w) + mapreduce(vk -> vk' * R * vk, +, v)
@@ -142,13 +142,13 @@ for i in 1:11
     for i in 1:4
         plot!(plt, ylabel="Δx_$i", subplot=i)
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smoothing_workset.x, xs), labels="Opt", subplot=i, ls=:solid)
-        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
+        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], reference_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
     end
 
     for i in 1:2
-        plot!(plt, ylabel="Δθ_$i", subplot=4 + i)
-        hline!(plt, [θ[i]], label="Ref", subplot=4 + i)
+        plot!(plt, ylabel="θ_$i", subplot=4 + i)
         hline!(plt, [θ_optimal[i]], label="Opt", subplot=4 + i)
+        hline!(plt, [θ[i]], label="Ref", subplot=4 + i)
     end
 
     display(plt)
