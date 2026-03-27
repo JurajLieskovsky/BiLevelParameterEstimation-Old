@@ -4,8 +4,6 @@ using ForwardDiff
 using Plots
 using ForwardDiff
 
-using CartPoleODE
-
 include("MHE.jl")
 using .MHE
 
@@ -15,32 +13,22 @@ using .JMHE
 include("UpperLevel.jl")
 using .UpperLevel
 
-# Parameters of the cart-pole system
-cartpole = CartPoleODE.Model(9.81, 1, 0.1, 0.2)
+h = 1e-2
+A(θ) = Matrix{Float64}(I, 4, 4) + h * [zeros(2,2) Matrix{Float64}(I, 2, 2); -Matrix{Float64}(I, 2, 2) -diagm(θ)] 
+dfdθ(x) = vcat(zeros(2,2), -h * diagm(x[3:4]))
 
-# Linearized dynamics
-"""RK4 integration with zero-order hold on u"""
-function dynamics(x, u)
-    h = 1e-2
-    f1 = CartPoleODE.f(cartpole, x, u)
-    f2 = CartPoleODE.f(cartpole, x + 0.5 * h * f1, u)
-    f3 = CartPoleODE.f(cartpole, x + 0.5 * h * f2, u)
-    f4 = CartPoleODE.f(cartpole, x + h * f3, u)
-    return x + (h / 6.0) * (f1 + 2 * f2 + 2 * f3 + f4)
+@assert begin
+    θ_rand = rand(2)
+    x_rand = rand(4)
+
+    t1 = isapprox(ForwardDiff.jacobian(θ_ -> A(θ_) * x_rand, θ_rand), dfdθ(x_rand))
+    t2 = isapprox(A(zeros(2)) * x_rand + dfdθ(x_rand) * θ_rand, A(θ_rand) * x_rand)
+    t1 & t2
 end
 
-x_eq = zeros(CartPoleODE.nx)
-u_eq = zeros(CartPoleODE.nu)
-
-A = ForwardDiff.jacobian(x_k -> dynamics(x_k, u_eq), x_eq)
-B = ForwardDiff.jacobian(u_k -> dynamics(x_eq, u_k), u_eq)
-
-G = vcat(zeros(2, 2), Matrix{Float64}(I, 2, 2))
+B = vcat(zeros(2,2), Matrix{Float64}(I, 2, 2))
 C = hcat(Matrix{Float64}(I, 2, 2), zeros(2, 2))
-
-θ = 1e-2 * ones(2)
-X = copy(G)
-Y = zeros(2, 2)
+G = vcat(zeros(2, 2), Matrix{Float64}(I, 2, 2))
 
 # Noise model
 Q = 1e5 * Matrix{Float64}(I, 2, 2)
@@ -48,10 +36,11 @@ R = 1e4 * Matrix{Float64}(I, 2, 2)
 
 # Simulation
 N = 500
+θ = ones(2)
 
 ## initial conditions
 ### System
-x = [0, 1e-1 * pi, 0, 0]
+x = [0, 1e-1, 0, 0]
 z = C * x
 
 ### Estimation
@@ -63,8 +52,8 @@ M0 = zeros(4, 2)
 x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 
 ## Rollout
-xs = [zeros(CartPoleODE.nx) for _ in 1:N+1]
-us = [zeros(CartPoleODE.nu) for _ in 1:N]
+xs = [zeros(4) for _ in 1:N+1]
+us = [zeros(2) for _ in 1:N]
 zs = [zeros(2) for _ in 1:N+1]
 
 zs[1] .= z
@@ -72,8 +61,8 @@ xs[1] .= x
 
 for k in 1:N
     # System step
-    u = [1e-2]
-    x .= A * x + B * u + G * cholesky(inv(Q)).L * randn(2) + X * θ
+    u = [1e-2, 1e-3]
+    x .= A(θ) * x + B * u + G * cholesky(inv(Q)).L * randn(2)
     z .= C * x + cholesky(inv(R)).L * randn(2)
 
     # Data copy
@@ -82,8 +71,15 @@ for k in 1:N
     zs[k+1] .= z
 end
 
+## Non-parametric Smoother (reference)
+smth_system = MHE.System{Float64}(A(θ), G, C, Q, R)
+smth_workset = MHE.Workset{Float64}(4, 2, 2, N)
+MHE.set_initial_conditions(smth_workset, P0, x0)
+
+MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k, us))
+
 # Bilevel optimization
-# Model
+#= # Model
 model, parameters = UpperLevel.initialize_optimization(4, 2, 2, 2, N)
 
 ## Initial smoother solve
@@ -98,43 +94,27 @@ sensitivity_system = MHE.System{Float64}(A, G, C, Q, R)
 sensitivity_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, 2, N)
 MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
 
-MHE.smoothen(sensitivity_workset, sensitivity_system, [-Y for _ in 1:N+1], [X for _ in 1:N])
+MHE.smoothen(sensitivity_workset, sensitivity_system, [zeros(2,2) for _ in 1:N+1], [X for _ in 1:N])
 
 ## Optimization over θ
 UpperLevel.update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
 UpperLevel.JuMP.optimize!(model)
 
 θ_optimal = UpperLevel.JuMP.value.(parameters.θ)
-x_optimal = map((x, dxdθ) -> x + dxdθ * θ_optimal, pre_workset.x, sensitivity_workset.x)
-
-# Joint smoother
-jsmth_system = JMHE.System{Float64}(A, G, X, C, Y, Q, R)
-jsmth_workset = JMHE.Workset{Float64}(2, CartPoleODE.nx, 2, N)
-JMHE.set_initial_conditions(jsmth_workset, S0, P0, M0, x0, θ0)
-
-JMHE.smoothen(jsmth_workset, jsmth_system, zs, map(u_k -> B * u_k, us))
-
-# Non-parametric Smoother (reference)
-smth_system = MHE.System{Float64}(A, G, C, Q, R)
-smth_workset = MHE.Workset{Float64}(CartPoleODE.nx, 2, 2, N)
-MHE.set_initial_conditions(smth_workset, P0, x0)
-
-MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k + X * θ, us))
+x_optimal = map((x, dxdθ) -> x + dxdθ * θ_optimal, pre_workset.x, sensitivity_workset.x) =#
 
 # Visualization
 plt = plot(layout=(6, 1))
 
 for i in 1:4
     plot!(plt, ylabel="Δx$i", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], jsmth_workset.x, xs), labels="Joint", subplot=i)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_optimal, xs), labels="Bilevel", subplot=i)
+    # plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_optimal, xs), labels="Bilevel", subplot=i)
     plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="Ref", subplot=i)
 end
 
 for i in 1:2
     plot!(plt, ylabel="Δθ$i", subplot=4 + i)
-    hline!(plt, [jsmth_workset.θ[i] - θ[i]], label="Joint", subplot=4 + i)
-    hline!(plt, [θ_optimal[i] - θ[i]], label="Bilevel", subplot=4 + i)
+    # hline!(plt, [θ_optimal[i] - θ[i]], label="Bilevel", subplot=4 + i)
 end
 
 display(plt)
