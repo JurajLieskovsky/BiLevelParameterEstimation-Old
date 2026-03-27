@@ -98,8 +98,10 @@ MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
 for i in 1:11
     system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
 
-    # Inner problem solve and sensitivity
-    MHE.smoothen(smoothing_workset, system, zs, map(u_k -> B * u_k, us))
+    # Inner problem solve
+    MHE.smoothen(smoothing_workset, system, zs, cs)
+
+    # Inner problem sensitivity
     MHE.smoothen(sensitivity_workset, system, [zeros(2, 2) for _ in 1:N+1], [dfdθ(smoothing_workset.x[k]) for k in 1:N])
 
     # Outer problem solve
