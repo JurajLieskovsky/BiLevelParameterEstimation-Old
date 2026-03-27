@@ -81,10 +81,18 @@ MHE.smoothen(smth_workset, smth_system, zs, cs)
 # Bilevel optimization
 θ_optimal = zeros(2)
 
+function evaluate(P0, Q, R, x, w, v)
+    (x[1] - x0)' * P0 * (x[1] - x0) + mapreduce(wk -> wk' * Q * wk, +, w) + mapreduce(vk -> vk' * R * vk, +, v)
+end
+
 ## One solve with initial guess parameters
 before_system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
 before_workset = MHE.Workset{Float64}(4, 2, 2, N)
 MHE.set_initial_conditions(before_workset, P0, x0)
+MHE.smoothen(before_workset, before_system, zs, cs)
+
+J = evaluate(P0, Q, R, before_workset.x, before_workset.w, before_workset.v) 
+display(J)
 
 ## Model
 model, parameters = UpperLevel.initialize_optimization(4, 2, 2, 2, N)
@@ -108,18 +116,36 @@ for i in 1:11
     UpperLevel.update_optimization!(parameters, smoothing_workset, sensitivity_workset, P0, Q, R)
     UpperLevel.JuMP.optimize!(model)
 
-    θ_optimal .= UpperLevel.JuMP.value.(parameters.θ)
-    display(θ_optimal)
+    terminate = false
+
+    for α in exp.(-0:-1:-10)
+        new_θ = θ + α * (UpperLevel.JuMP.value.(parameters.θ) - θ)
+        test_system = MHE.System{Float64}(A(new_θ), G, C, Q, R)
+
+        MHE.smoothen(smoothing_workset, test_system, zs, cs)
+
+        new_J = evaluate(P0, Q, R, smoothing_workset.x, smoothing_workset.w, smoothing_workset.v) 
+        display(new_J)
+
+        if new_J <= J
+            terminate = false
+            θ_optimal .= new_θ
+            global J = new_J
+            break
+        else
+            terminate = true
+        end
+    end
+
+    terminate && break
 
     # Visualization
     plt = plot(layout=(6, 1))
 
-    x_optimal = map((x, dxdθ) -> x + dxdθ * θ_optimal, smoothing_workset.x, sensitivity_workset.x)
-
     for i in 1:4
         plot!(plt, ylabel="Δx_$i", subplot=i)
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], before_workset.x, xs), labels="Init", subplot=i, ls=:solid)
-        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_optimal, xs), labels="Opt", subplot=i, ls=:solid)
+        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smoothing_workset.x, xs), labels="Opt", subplot=i, ls=:solid)
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
     end
 
