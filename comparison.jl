@@ -53,7 +53,7 @@ x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 
 ## Rollout
 xs = [zeros(4) for _ in 1:N+1]
-us = [zeros(2) for _ in 1:N]
+cs = [zeros(4) for _ in 1:N]
 zs = [zeros(2) for _ in 1:N+1]
 
 zs[1] .= z
@@ -61,13 +61,13 @@ xs[1] .= x
 
 for k in 1:N
     # System step
-    u = [1e-2, 1e-3]
-    x .= A(θ) * x + B * u + G * cholesky(inv(Q)).L * randn(2)
+    c = B * [1e-2, 1e-3]
+    x .= A(θ) * x + c + G * cholesky(inv(Q)).L * randn(2)
     z .= C * x + cholesky(inv(R)).L * randn(2)
 
     # Data copy
     xs[k+1] .= x
-    us[k] .= u
+    cs[k] .= c
     zs[k+1] .= z
 end
 
@@ -76,7 +76,7 @@ smth_system = MHE.System{Float64}(A(θ), G, C, Q, R)
 smth_workset = MHE.Workset{Float64}(4, 2, 2, N)
 MHE.set_initial_conditions(smth_workset, P0, x0)
 
-MHE.smoothen(smth_workset, smth_system, zs, map(u_k -> B * u_k, us))
+MHE.smoothen(smth_workset, smth_system, zs, cs)
 
 # Bilevel optimization
 θ_optimal = zeros(2)
