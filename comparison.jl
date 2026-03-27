@@ -94,7 +94,7 @@ MHE.set_initial_conditions(smoothing_workset, P0, x0)
 sensitivity_workset = MHE.Workset{Float64}(4, 2, 2, 2, N)
 MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
 
-J = 0 
+J = 0
 
 for i in 1:11
     system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
@@ -103,7 +103,7 @@ for i in 1:11
     MHE.smoothen(smoothing_workset, system, zs, cs)
 
     if i == 1
-        global J = evaluate(P0, Q, R, smoothing_workset.x, smoothing_workset.w, smoothing_workset.v) 
+        global J = evaluate(P0, Q, R, smoothing_workset.x, smoothing_workset.w, smoothing_workset.v)
     end
 
     # Inner problem sensitivity
@@ -121,7 +121,7 @@ for i in 1:11
 
         MHE.smoothen(smoothing_workset, test_system, zs, cs)
 
-        new_J = evaluate(P0, Q, R, smoothing_workset.x, smoothing_workset.w, smoothing_workset.v) 
+        new_J = evaluate(P0, Q, R, smoothing_workset.x, smoothing_workset.w, smoothing_workset.v)
         display(new_J)
 
         if new_J <= J
