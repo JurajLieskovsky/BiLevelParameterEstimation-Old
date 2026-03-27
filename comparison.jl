@@ -89,23 +89,21 @@ MHE.set_initial_conditions(before_workset, P0, x0)
 ## Model
 model, parameters = UpperLevel.initialize_optimization(4, 2, 2, 2, N)
 
+smoothing_workset = MHE.Workset{Float64}(4, 2, 2, N)
+MHE.set_initial_conditions(smoothing_workset, P0, x0)
+
+sensitivity_workset = MHE.Workset{Float64}(4, 2, 2, 2, N)
+MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
+
 for i in 1:11
-    # Initial smoother solve
-    pre_system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
-    pre_workset = MHE.Workset{Float64}(4, 2, 2, N)
-    MHE.set_initial_conditions(pre_workset, P0, x0)
+    system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
 
-    MHE.smoothen(pre_workset, pre_system, zs, map(u_k -> B * u_k, us))
+    # Inner problem solve and sensitivity
+    MHE.smoothen(smoothing_workset, system, zs, map(u_k -> B * u_k, us))
+    MHE.smoothen(sensitivity_workset, system, [zeros(2, 2) for _ in 1:N+1], [dfdθ(smoothing_workset.x[k]) for k in 1:N])
 
-    # Sensitivity with respect to θ
-    sensitivity_system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
-    sensitivity_workset = MHE.Workset{Float64}(4, 2, 2, 2, N)
-    MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
-
-    MHE.smoothen(sensitivity_workset, sensitivity_system, [zeros(2, 2) for _ in 1:N+1], [dfdθ(pre_workset.x[k]) for k in 1:N])
-
-    # Optimization over θ
-    UpperLevel.update_optimization!(parameters, pre_workset, sensitivity_workset, P0, Q, R)
+    # Outer problem solve
+    UpperLevel.update_optimization!(parameters, smoothing_workset, sensitivity_workset, P0, Q, R)
     UpperLevel.JuMP.optimize!(model)
 
     θ_optimal .= UpperLevel.JuMP.value.(parameters.θ)
@@ -114,19 +112,19 @@ for i in 1:11
     # Visualization
     plt = plot(layout=(6, 1))
 
-    x_optimal = map((x, dxdθ) -> x + dxdθ * θ_optimal, pre_workset.x, sensitivity_workset.x)
+    x_optimal = map((x, dxdθ) -> x + dxdθ * θ_optimal, smoothing_workset.x, sensitivity_workset.x)
 
     for i in 1:4
-        plot!(plt, ylabel="Δx$i", subplot=i)
-        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], before_workset.x, xs), labels="Initial", subplot=i, ls=:solid)
-        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_optimal, xs), labels="Optimized", subplot=i, ls=:solid)
+        plot!(plt, ylabel="Δx_$i", subplot=i)
+        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], before_workset.x, xs), labels="Init", subplot=i, ls=:solid)
+        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], x_optimal, xs), labels="Opt", subplot=i, ls=:solid)
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smth_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
     end
 
     for i in 1:2
-        plot!(plt, ylabel="Δθ$i", subplot=4 + i)
-        hline!(plt, [θ[i]], label="Real", subplot=4 + i)
-        hline!(plt, [θ_optimal[i]], label="Optimized", subplot=4 + i)
+        plot!(plt, ylabel="Δθ_$i", subplot=4 + i)
+        hline!(plt, [θ[i]], label="Ref", subplot=4 + i)
+        hline!(plt, [θ_optimal[i]], label="Opt", subplot=4 + i)
     end
 
     display(plt)

@@ -19,6 +19,7 @@ end
 
 function initialize_optimization(nx, nw, nv, nθ, N)
     model = JuMP.Model(Ipopt.Optimizer)
+    set_attribute(model, "print_level", 1)
 
     @variable(model, P0[1:nx,1:nx] in Parameter(0.0))
     @variable(model, Q[1:nw, 1:nw] in Parameter(0.0))
