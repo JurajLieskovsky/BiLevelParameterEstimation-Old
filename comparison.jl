@@ -137,7 +137,7 @@ for i in 1:11
     terminate && break
 
     # Visualization
-    plt = plot(layout=(6, 1))
+    plt = plot(layout=(5, 1))
 
     for i in 1:4
         plot!(plt, ylabel="Δx_$i", subplot=i)
@@ -145,11 +145,9 @@ for i in 1:11
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], reference_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
     end
 
-    for i in 1:2
-        plot!(plt, ylabel="θ_$i", subplot=4 + i)
-        hline!(plt, [θ_optimal[i]], label="Opt", subplot=4 + i)
-        hline!(plt, [θ[i]], label="Ref", subplot=4 + i)
-    end
+    plot!(plt, ylabel="θ", subplot=5)
+    scatter!(plt, θ_optimal, label="Opt", subplot=5)
+    scatter!(plt, θ, label="Ref", subplot=5)
 
     display(plt)
 end
