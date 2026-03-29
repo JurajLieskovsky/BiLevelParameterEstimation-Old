@@ -26,6 +26,8 @@ nv = nz
 nq = Int(nx / 2)
 
 # Dynamics
+E = diagm([1.0, 1.0, 2.0, 2.0])
+
 h = 1e0
 A(θ) = Matrix{Float64}(I, nx, nx) + h * [
     zeros(nq, nq) Matrix{Float64}(I, nq, nq);
@@ -83,7 +85,7 @@ xs[1] .= x
 for k in 1:N
     # System step
     c = B * [1e-1 * chirp((k - 1) / N, 0, 10, 1), 0]
-    x .= A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw)
+    x .= E \ (A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw))
     z .= C * x + cholesky(inv(R)).L * randn(nv)
 
     # Data copy
@@ -93,12 +95,19 @@ for k in 1:N
 end
 
 ## Non-parametric Smoother (reference)
-reference_system = MHE.System{Float64}(A(θ), G, C, Q, R)
+reference_system = MHE.System{Float64}(E, A(θ), G, C, Q, R)
 reference_workset = MHE.Workset{Float64}(nx, nw, nv, N)
 MHE.set_initial_conditions(reference_workset, P0, x0)
 
 MHE.smoothen(reference_workset, reference_system, zs, cs)
 
+ref_system = MHE.System{Float64}(Matrix{Float64}(I, nx, nx), inv(E) * A(θ), inv(E) * G, C, Q, R)
+ref_workset = MHE.Workset{Float64}(nx, nw, nv, N)
+MHE.set_initial_conditions(ref_workset, P0, x0)
+
+MHE.smoothen(ref_workset, ref_system, zs, map(c -> inv(E) * c, cs))
+
+# Objective evaluation utility
 function evaluate(P0, Q, R, x, w, v)
     (x[1] - x0)' * P0 * (x[1] - x0) + mapreduce(wk -> wk' * Q * wk, +, w) + mapreduce(vk -> vk' * R * vk, +, v)
 end
@@ -118,7 +127,7 @@ MHE.set_initial_conditions(sensitivity_workset, P0, zeros(nx, nθ))
 J = 0
 
 for iter in 1:20
-    system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
+    system = MHE.System{Float64}(E, A(θ_optimal), G, C, Q, R)
 
     # Inner problem solve
     MHE.smoothen(smoothing_workset, system, zs, cs)
@@ -138,7 +147,7 @@ for iter in 1:20
 
     for α in exp.(-0:-1:-10)
         new_θ = θ + α * (UpperLevel.JuMP.value.(parameters.θ) - θ)
-        test_system = MHE.System{Float64}(A(new_θ), G, C, Q, R)
+        test_system = MHE.System{Float64}(E, A(new_θ), G, C, Q, R)
 
         MHE.smoothen(smoothing_workset, test_system, zs, cs)
 
@@ -164,6 +173,7 @@ for iter in 1:20
         plot!(plt, ylabel="Δx_$i", subplot=i)
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smoothing_workset.x, xs), labels="Opt", subplot=i, ls=:solid)
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], reference_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
+        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], ref_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
     end
 
     for i in 1:nθ

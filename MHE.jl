@@ -3,6 +3,7 @@ module MHE
 using Parameters
 
 struct System{T}
+    E::Matrix{T}
     A::Matrix{T}
     G::Matrix{T}
     C::Matrix{T}
@@ -77,23 +78,23 @@ function Workset{T}(nx::Int, nw::Int, nv::Int, nθ::Int, M::Int) where {T}
     return Workset{T}(p, P, p0, P0, x, w, v, bck_x, bck_w)
 end
 
-function predict!(p, P, bck_x, bck_w, A, G, Q, c)
+function predict!(p, P, bck_x, bck_w, E, A, G, Q, c)
     invP = inv(P)
     invQ = inv(Q)
 
-    E = -A * invP * A' - G * invQ * G'
-    e = c + A * invP * p
+    S = A * invP * A' + G * invQ * G'
+    s = c + A * invP * p
 
-    invE = inv(E)
+    invS = inv(S)
 
-    bck_x.gain .= -invP * A' * invE
-    bck_x.bias .= invP * (p + A' * invE * e)
+    bck_x.gain .= invP * A' * invS
+    bck_x.bias .= invP * (p - A' * invS * s)
 
-    bck_w.gain .= -invQ * G' * invE
-    bck_w.bias .= invQ * G' * invE * e
+    bck_w.gain .= invQ * G' * invS
+    bck_w.bias .= -invQ * G' * invS * s
 
-    P .= -invE
-    p .= -invE * e
+    P .= E' * invS * E
+    p .= E' * invS * s
 
     return nothing
 end
@@ -117,7 +118,7 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     @unpack p, P, p0, P0 = workset
     @unpack x, w, v = workset
     @unpack bck_x, bck_w = workset
-    @unpack A, G, C, R, Q = system
+    @unpack E, A, G, C, R, Q = system
 
     p .= p0
     P .= P0
@@ -125,7 +126,7 @@ function smoothen(workset::Workset, system::System, z::Vector, c::Vector, advanc
     correct!(p, P, C, R, z[1])
 
     for k in 1:N
-        predict!(p, P, bck_x[k], bck_w[k], A, G, Q, c[k])
+        predict!(p, P, bck_x[k], bck_w[k], E, A, G, Q, c[k])
         if advance && (k == 1)
             p0 .= p
             P0 .= P
