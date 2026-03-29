@@ -87,10 +87,10 @@ function predict!(p, P, bck_x, bck_w, E, A, G, Q, c)
 
     invS = inv(S)
 
-    bck_x.gain .= invP * A' * invS
+    bck_x.gain .= invP * A' * invS * E
     bck_x.bias .= invP * (p - A' * invS * s)
 
-    bck_w.gain .= invQ * G' * invS
+    bck_w.gain .= invQ * G' * invS * E
     bck_w.bias .= -invQ * G' * invS * s
 
     P .= E' * invS * E

@@ -26,7 +26,8 @@ nv = nz
 nq = Int(nx / 2)
 
 # Dynamics
-E = diagm([1.0, 1.0, 2.0, 2.0])
+E = diagm([2.0, 1.0, 5.0, 6.0])
+# E = Matrix{Float64}(I, nx, nx)
 
 h = 1e0
 A(θ) = Matrix{Float64}(I, nx, nx) + h * [
@@ -62,17 +63,17 @@ N = 500
 ## initial conditions
 ### System
 x = [0, 1e-1, 0, 0]
-z = C * x
+z = C * x + cholesky(inv(R)).L * randn(nv)
 
 ### Estimation
 S0 = 0 * Matrix{Float64}(I, nθ, nθ)
-P0 = 1e4 * Matrix{Float64}(I, nx, nx)
+P0 = 1e2 * Matrix{Float64}(I, nx, nx)
 M0 = zeros(nx, nθ)
 
 θ0 = zeros(nθ)
-x0 = x + [1e-2, 1e-2 * pi, 0, 0]
+x0 = copy(x)
 
-chirp(t, f0, f1, T) = cos(2 * pi * (f0 * t + 0.5 * (f1 - f0) / T * t^2))
+chirp(t, f0, f1, T) = sin(2 * pi * (f0 * t + 0.5 * (f1 - f0) / T * t^2))
 
 ## Rollout
 xs = [zeros(nx) for _ in 1:N+1]
@@ -84,7 +85,7 @@ xs[1] .= x
 
 for k in 1:N
     # System step
-    c = B * [1e-1 * chirp((k - 1) / N, 0, 10, 1), 0]
+    c = B * [1e-1 * chirp((k - 1) / N, 0, 10, 1), 1e-1 * chirp((k - 10) / N, 0, 10, 1)]
     x .= E \ (A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw))
     z .= C * x + cholesky(inv(R)).L * randn(nv)
 
@@ -101,6 +102,7 @@ MHE.set_initial_conditions(reference_workset, P0, x0)
 
 MHE.smoothen(reference_workset, reference_system, zs, cs)
 
+## Non-parametric Smoother (reference) with inverse
 ref_system = MHE.System{Float64}(Matrix{Float64}(I, nx, nx), inv(E) * A(θ), inv(E) * G, C, Q, R)
 ref_workset = MHE.Workset{Float64}(nx, nw, nv, N)
 MHE.set_initial_conditions(ref_workset, P0, x0)
@@ -111,7 +113,7 @@ MHE.smoothen(ref_workset, ref_system, zs, map(c -> inv(E) * c, cs))
 function evaluate(P0, Q, R, x, w, v)
     (x[1] - x0)' * P0 * (x[1] - x0) + mapreduce(wk -> wk' * Q * wk, +, w) + mapreduce(vk -> vk' * R * vk, +, v)
 end
-
+#=
 # Bilevel optimization
 θ_optimal = zeros(nθ)
 
@@ -182,3 +184,19 @@ for iter in 1:20
 
     display(plt)
 end
+=#
+
+plt = plot(layout=(nx, 1))
+
+for i in 1:nx
+    plot!(plt, ylabel="Δx_$i", subplot=i)
+
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], reference_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
+    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], ref_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
+
+    # plot!(plt, map(xk -> xk[i], reference_workset.x), labels="Ref", subplot=i, ls=:dash)
+    # plot!(plt, map(xk -> xk[i], ref_workset.x), labels="Ref", subplot=i, ls=:dash)
+    # plot!(plt, map(xk -> xk[i], xs), labels="Real", subplot=i, ls=:dash)
+end
+
+display(plt)
