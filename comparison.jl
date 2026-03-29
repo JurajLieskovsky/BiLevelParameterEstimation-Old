@@ -113,7 +113,7 @@ MHE.smoothen(ref_workset, ref_system, zs, map(c -> inv(E) * c, cs))
 function evaluate(P0, Q, R, x, w, v)
     (x[1] - x0)' * P0 * (x[1] - x0) + mapreduce(wk -> wk' * Q * wk, +, w) + mapreduce(vk -> vk' * R * vk, +, v)
 end
-#=
+
 # Bilevel optimization
 θ_optimal = zeros(nθ)
 
@@ -184,19 +184,3 @@ for iter in 1:20
 
     display(plt)
 end
-=#
-
-plt = plot(layout=(nx, 1))
-
-for i in 1:nx
-    plot!(plt, ylabel="Δx_$i", subplot=i)
-
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], reference_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
-    plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], ref_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
-
-    # plot!(plt, map(xk -> xk[i], reference_workset.x), labels="Ref", subplot=i, ls=:dash)
-    # plot!(plt, map(xk -> xk[i], ref_workset.x), labels="Ref", subplot=i, ls=:dash)
-    # plot!(plt, map(xk -> xk[i], xs), labels="Real", subplot=i, ls=:dash)
-end
-
-display(plt)
