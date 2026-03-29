@@ -33,7 +33,7 @@ function initialize_optimization(nx, nw, nv, nθ, N)
     @variable(model, dwdθ[1:nw, 1:nθ, 1:N] in Parameter(0.0))
     @variable(model, dvdθ[1:nv, 1:nθ, 1:N+1] in Parameter(0.0))
 
-    @variable(model, θ[1:2])
+    @variable(model, θ[1:nθ])
 
     x0 = x̄ + dxdθ * θ
     w = [w̄[:, k] + dwdθ[:, :, k] * θ for k in 1:N]

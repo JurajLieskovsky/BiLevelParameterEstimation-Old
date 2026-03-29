@@ -13,30 +13,46 @@ using .JMHE
 include("UpperLevel.jl")
 using .UpperLevel
 
+# Dimensions
+nx = 4
+nu = 2
+nz = 2
+nθ = Int(nx / 2)
+
+nw = 2
+nv = nz
+
+nq = Int(nx / 2)
+
+# Dynamics
 h = 1e0
-A(θ) = Matrix{Float64}(I, 4, 4) + h * [zeros(2, 2) Matrix{Float64}(I, 2, 2); -Matrix{Float64}(I, 2, 2) -diagm(θ)]
-dfdθ(x) = vcat(zeros(2, 2), -h * diagm(x[3:4]))
+A(θ) = Matrix{Float64}(I, nx, nx) + h * [
+    zeros(nq, nq) Matrix{Float64}(I, nq, nq);
+    -Matrix{Float64}(I, nq, nq) -diagm(θ)
+]
+# dfdθ(x) = vcat(zeros(2, 2), -h * diagm(x[3:4]))
+dfdθ(x) = ForwardDiff.jacobian(θ_ -> A(θ_) * x, zeros(nθ))
 
 @assert begin
-    θ_rand = rand(2)
-    x_rand = rand(4)
+    θ_rand = rand(nθ)
+    x_rand = rand(nx)
 
     t1 = isapprox(ForwardDiff.jacobian(θ_ -> A(θ_) * x_rand, θ_rand), dfdθ(x_rand))
-    t2 = isapprox(A(zeros(2)) * x_rand + dfdθ(x_rand) * θ_rand, A(θ_rand) * x_rand)
+    t2 = isapprox(A(zeros(nθ)) * x_rand + dfdθ(x_rand) * θ_rand, A(θ_rand) * x_rand)
     t1 & t2
 end
 
-B = vcat(zeros(2, 2), Matrix{Float64}(I, 2, 2))
-C = hcat(Matrix{Float64}(I, 2, 2), zeros(2, 2))
-G = vcat(zeros(2, 2), Matrix{Float64}(I, 2, 2))
+B = vcat(zeros(nq, nu), Matrix{Float64}(I, nq, nu))
+C = hcat(Matrix{Float64}(I, nz, nq), zeros(nz, nq))
+G = vcat(zeros(nq, nw), Matrix{Float64}(I, nq, nw))
 
 # Noise model
-Q = 1e5 * Matrix{Float64}(I, 2, 2)
-R = 1e4 * Matrix{Float64}(I, 2, 2)
+Q = 1e5 * Matrix{Float64}(I, nw, nw)
+R = 1e4 * Matrix{Float64}(I, nv, nv)
 
 # Simulation
 N = 500
-θ = ones(2)
+θ = ones(nθ)
 
 ## initial conditions
 ### System
@@ -44,17 +60,17 @@ x = [0, 1e-1, 0, 0]
 z = C * x
 
 ### Estimation
-S0 = 0 * Matrix{Float64}(I, 2, 2)
-P0 = 1e4 * Matrix{Float64}(I, 4, 4)
-M0 = zeros(4, 2)
+S0 = 0 * Matrix{Float64}(I, nθ, nθ)
+P0 = 1e4 * Matrix{Float64}(I, nx, nx)
+M0 = zeros(nx, nθ)
 
-θ0 = zeros(2)
+θ0 = zeros(nθ)
 x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 
 ## Rollout
-xs = [zeros(4) for _ in 1:N+1]
-cs = [zeros(4) for _ in 1:N]
-zs = [zeros(2) for _ in 1:N+1]
+xs = [zeros(nx) for _ in 1:N+1]
+cs = [zeros(nx) for _ in 1:N]
+zs = [zeros(nz) for _ in 1:N+1]
 
 zs[1] .= z
 xs[1] .= x
@@ -62,8 +78,8 @@ xs[1] .= x
 for k in 1:N
     # System step
     c = B * [1e-2, 1e-3]
-    x .= A(θ) * x + c + G * cholesky(inv(Q)).L * randn(2)
-    z .= C * x + cholesky(inv(R)).L * randn(2)
+    x .= A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw)
+    z .= C * x + cholesky(inv(R)).L * randn(nv)
 
     # Data copy
     xs[k+1] .= x
@@ -73,7 +89,7 @@ end
 
 ## Non-parametric Smoother (reference)
 reference_system = MHE.System{Float64}(A(θ), G, C, Q, R)
-reference_workset = MHE.Workset{Float64}(4, 2, 2, N)
+reference_workset = MHE.Workset{Float64}(nx, nw, nv, N)
 MHE.set_initial_conditions(reference_workset, P0, x0)
 
 MHE.smoothen(reference_workset, reference_system, zs, cs)
@@ -83,16 +99,16 @@ function evaluate(P0, Q, R, x, w, v)
 end
 
 # Bilevel optimization
-θ_optimal = zeros(2)
+θ_optimal = zeros(nθ)
 
 ## Model
-model, parameters = UpperLevel.initialize_optimization(4, 2, 2, 2, N)
+model, parameters = UpperLevel.initialize_optimization(nx, nw, nv, nθ, N)
 
-smoothing_workset = MHE.Workset{Float64}(4, 2, 2, N)
+smoothing_workset = MHE.Workset{Float64}(nx, nw, nv, N)
 MHE.set_initial_conditions(smoothing_workset, P0, x0)
 
-sensitivity_workset = MHE.Workset{Float64}(4, 2, 2, 2, N)
-MHE.set_initial_conditions(sensitivity_workset, P0, zeros(4, 2))
+sensitivity_workset = MHE.Workset{Float64}(nx, nw, nv, nθ, N)
+MHE.set_initial_conditions(sensitivity_workset, P0, zeros(nx, nθ))
 
 J = 0
 
@@ -107,7 +123,7 @@ for i in 1:11
     end
 
     # Inner problem sensitivity
-    MHE.smoothen(sensitivity_workset, system, [zeros(2, 2) for _ in 1:N+1], [dfdθ(smoothing_workset.x[k]) for k in 1:N])
+    MHE.smoothen(sensitivity_workset, system, [zeros(nz, nθ) for _ in 1:N+1], [dfdθ(smoothing_workset.x[k]) for k in 1:N])
 
     # Outer problem solve
     UpperLevel.update_optimization!(parameters, smoothing_workset, sensitivity_workset, P0, Q, R)
