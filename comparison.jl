@@ -70,6 +70,8 @@ M0 = zeros(nx, nθ)
 θ0 = zeros(nθ)
 x0 = x + [1e-2, 1e-2 * pi, 0, 0]
 
+chirp(t, f0, f1, T) = cos(2 * pi * (f0 * t + 0.5 * (f1 - f0) / T * t^2))
+
 ## Rollout
 xs = [zeros(nx) for _ in 1:N+1]
 cs = [zeros(nx) for _ in 1:N]
@@ -80,7 +82,7 @@ xs[1] .= x
 
 for k in 1:N
     # System step
-    c = B * [1e-2, 1e-3]
+    c = B * [chirp((k - 1) / N, 0, 10, 1), 0]
     x .= A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw)
     z .= C * x + cholesky(inv(R)).L * randn(nv)
 
