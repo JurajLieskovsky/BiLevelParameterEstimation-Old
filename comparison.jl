@@ -3,6 +3,7 @@ using LinearAlgebra
 using ForwardDiff
 using Plots
 using ForwardDiff
+using Printf
 
 include("MHE.jl")
 using .MHE
@@ -17,7 +18,7 @@ using .UpperLevel
 nx = 4
 nu = 2
 nz = 2
-nθ = Int(nx / 2)
+nθ = 3
 
 nw = 2
 nv = nz
@@ -28,7 +29,7 @@ nq = Int(nx / 2)
 h = 1e0
 A(θ) = Matrix{Float64}(I, nx, nx) + h * [
     zeros(nq, nq) Matrix{Float64}(I, nq, nq);
-    -Matrix{Float64}(I, nq, nq) -diagm(θ)
+    -Matrix{Float64}(I, nq, nq) -[θ[1] θ[3]; θ[3] θ[2]]
 ]
 # dfdθ(x) = vcat(zeros(2, 2), -h * diagm(x[3:4]))
 dfdθ(x) = ForwardDiff.jacobian(θ_ -> A(θ_) * x, zeros(nθ))
@@ -52,7 +53,9 @@ R = 1e4 * Matrix{Float64}(I, nv, nv)
 
 # Simulation
 N = 500
-θ = ones(nθ)
+θ = [2.0, 2.0, 0.01]
+
+@assert all(abs.(eigen(A(θ)).values) .<= 1)
 
 ## initial conditions
 ### System
@@ -112,13 +115,13 @@ MHE.set_initial_conditions(sensitivity_workset, P0, zeros(nx, nθ))
 
 J = 0
 
-for i in 1:11
+for iter in 1:20
     system = MHE.System{Float64}(A(θ_optimal), G, C, Q, R)
 
     # Inner problem solve
     MHE.smoothen(smoothing_workset, system, zs, cs)
 
-    if i == 1
+    if iter == 1
         global J = evaluate(P0, Q, R, smoothing_workset.x, smoothing_workset.w, smoothing_workset.v)
     end
 
@@ -153,17 +156,17 @@ for i in 1:11
     terminate && break
 
     # Visualization
-    plt = plot(layout=(5, 1))
+    plt = plot(layout=(nx, 1))
 
-    for i in 1:4
+    for i in 1:nx
         plot!(plt, ylabel="Δx_$i", subplot=i)
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smoothing_workset.x, xs), labels="Opt", subplot=i, ls=:solid)
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], reference_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
     end
 
-    plot!(plt, ylabel="θ", subplot=5)
-    scatter!(plt, θ_optimal, label="Opt", subplot=5)
-    scatter!(plt, θ, label="Ref", subplot=5)
+    for i in 1:nθ
+        @printf("θ[%d]: accurate: %f, estimated %f\n", i, θ[i], θ_optimal[i])
+    end
 
     display(plt)
 end
