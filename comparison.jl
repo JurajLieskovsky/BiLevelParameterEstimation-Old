@@ -18,7 +18,7 @@ using .UpperLevel
 nx = 4
 nu = 2
 nz = 2
-nθ = 4
+nθ = 10
 
 nw = 2
 nv = nz
@@ -26,15 +26,14 @@ nv = nz
 nq = Int(nx / 2)
 
 # Dynamics
-E(θ) = diagm(θ)
-# E = Matrix{Float64}(I, nx, nx)
+E(θ) = diagm(θ[1:4])
 
 h = 1e0
-A = Matrix{Float64}(I, nx, nx) + h * [
+A(θ) = Matrix{Float64}(I, nx, nx) + h * [
     zeros(nq, nq) Matrix{Float64}(I, nq, nq);
-    -[1.0 0.05 2.0 0.01; 0.05 1.0 0.01 2.0]
+    -[θ[5] θ[7] θ[8] θ[10]; θ[7] θ[6] θ[10] θ[9]]
 ]
-dfdθ(x) = ForwardDiff.jacobian(θ_ -> -E(θ_) * x, zeros(nθ))
+dfdθ(x0, x1) = ForwardDiff.jacobian(θ_ -> A(θ_) * x0 - E(θ_) * x1, zeros(nθ))
 
 B = vcat(zeros(nq, nu), Matrix{Float64}(I, nq, nu))
 C = hcat(Matrix{Float64}(I, nz, nq), zeros(nz, nq))
@@ -46,9 +45,9 @@ R = 1e4 * Matrix{Float64}(I, nv, nv)
 
 # Simulation
 N = 500
-θ = [1.2, 1.3, 1.4, 1.5]
+θ = [1.2, 1.3, 1.4, 1.5, 1.2, 1.1, 0.05, 1.3, 1.2, 0.01]
 
-@assert all(abs.(eigen(A).values) .<= 1)
+@assert all(abs.(eigen(A(θ)).values) .<= 1)
 
 ## initial conditions
 ### System
@@ -76,7 +75,7 @@ xs[1] .= x
 for k in 1:N
     # System step
     c = B * [1e-1 * chirp((k - 1) / N, 0, 10, 1), 1e-1 * chirp((k - 10) / N, 0, 10, 1)]
-    x .= E(θ) \ (A * x + c + G * cholesky(inv(Q)).L * randn(nw))
+    x .= E(θ) \ (A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw))
     z .= C * x + cholesky(inv(R)).L * randn(nv)
 
     # Data copy
@@ -86,7 +85,7 @@ for k in 1:N
 end
 
 ## Non-parametric Smoother (reference)
-reference_system = MHE.System{Float64}(E(θ), A, G, C, Q, R)
+reference_system = MHE.System{Float64}(E(θ), A(θ), G, C, Q, R)
 reference_workset = MHE.Workset{Float64}(nx, nw, nv, N)
 MHE.set_initial_conditions(reference_workset, P0, x0)
 
@@ -98,7 +97,7 @@ function evaluate(P0, Q, R, x, w, v)
 end
 
 # Bilevel optimization
-θ_optimal = ones(nθ)
+θ_optimal = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0]
 
 ## Model
 model, parameters = UpperLevel.initialize_optimization(nx, nw, nv, nθ, N)
@@ -111,8 +110,8 @@ MHE.set_initial_conditions(sensitivity_workset, P0, zeros(nx, nθ))
 
 J = 0
 
-for iter in 1:20
-    system = MHE.System{Float64}(E(θ_optimal), A, G, C, Q, R)
+for iter in 1:50
+    system = MHE.System{Float64}(E(θ_optimal), A(θ_optimal), G, C, Q, R)
 
     # Inner problem solve
     MHE.smoothen(smoothing_workset, system, zs, cs)
@@ -122,7 +121,12 @@ for iter in 1:20
     end
 
     # Inner problem sensitivity
-    MHE.smoothen(sensitivity_workset, system, [zeros(nz, nθ) for _ in 1:N+1], [dfdθ(smoothing_workset.x[k+1]) for k in 1:N])
+    MHE.smoothen(
+        sensitivity_workset,
+        system,
+        [zeros(nz, nθ) for _ in 1:N+1],
+        [dfdθ(smoothing_workset.x[k], smoothing_workset.x[k+1]) for k in 1:N]
+    )
 
     # Outer problem solve
     UpperLevel.update_optimization!(parameters, smoothing_workset, sensitivity_workset, P0, Q, R)
@@ -132,7 +136,7 @@ for iter in 1:20
 
     for α in exp.(-0:-1:-10)
         new_θ = θ + α * (UpperLevel.JuMP.value.(parameters.θ) - θ)
-        test_system = MHE.System{Float64}(E(new_θ), A, G, C, Q, R)
+        test_system = MHE.System{Float64}(E(new_θ), A(new_θ), G, C, Q, R)
 
         MHE.smoothen(smoothing_workset, test_system, zs, cs)
 
@@ -156,8 +160,8 @@ for iter in 1:20
 
     for i in 1:nx
         plot!(plt, ylabel="Δx_$i", subplot=i)
+        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], reference_workset.x, xs), labels="Ref", subplot=i, ls=:solid)
         plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smoothing_workset.x, xs), labels="Opt", subplot=i, ls=:solid)
-        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], reference_workset.x, xs), labels="Ref", subplot=i, ls=:dash)
     end
 
     for i in 1:nθ
