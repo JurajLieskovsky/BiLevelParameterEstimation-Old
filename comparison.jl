@@ -82,7 +82,7 @@ xs[1] .= x
 
 for k in 1:N
     # System step
-    c = B * [chirp((k - 1) / N, 0, 10, 1), 0]
+    c = B * [1e-1 * chirp((k - 1) / N, 0, 10, 1), 0]
     x .= A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw)
     z .= C * x + cholesky(inv(R)).L * randn(nv)
 
