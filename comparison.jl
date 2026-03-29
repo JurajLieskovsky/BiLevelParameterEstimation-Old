@@ -18,7 +18,7 @@ using .UpperLevel
 nx = 4
 nu = 2
 nz = 2
-nθ = 3
+nθ = 6
 
 nw = 2
 nv = nz
@@ -29,7 +29,7 @@ nq = Int(nx / 2)
 h = 1e0
 A(θ) = Matrix{Float64}(I, nx, nx) + h * [
     zeros(nq, nq) Matrix{Float64}(I, nq, nq);
-    -Matrix{Float64}(I, nq, nq) -[θ[1] θ[3]; θ[3] θ[2]]
+    -[θ[1] θ[3] θ[4] θ[6]; θ[3] θ[2] θ[6] θ[5]]
 ]
 # dfdθ(x) = vcat(zeros(2, 2), -h * diagm(x[3:4]))
 dfdθ(x) = ForwardDiff.jacobian(θ_ -> A(θ_) * x, zeros(nθ))
@@ -53,7 +53,7 @@ R = 1e4 * Matrix{Float64}(I, nv, nv)
 
 # Simulation
 N = 500
-θ = [2.0, 2.0, 0.01]
+θ = [1.0, 1.0, 0.05, 2.0, 2.0, 0.01]
 
 @assert all(abs.(eigen(A(θ)).values) .<= 1)
 
