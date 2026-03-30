@@ -4,6 +4,7 @@ using ForwardDiff
 using Plots
 using ForwardDiff
 using Printf
+using Parameters
 
 include("MHE.jl")
 using .MHE
@@ -14,11 +15,14 @@ using .JMHE
 include("UpperLevel.jl")
 using .UpperLevel
 
+include("VibrationSetup.jl")
+using .VibrationSetup
+
 # Dimensions
 nx = 4
 nu = 2
 nz = 2
-nθ = 10
+nθ = 6
 
 nw = 2
 nv = nz
@@ -26,32 +30,44 @@ nv = nz
 nq = Int(nx / 2)
 
 # Dynamics
-E(θ) = diagm(θ[1:4])
+h = 1e-3
+θ = [1.157, 0.520, 1001, 406, 5.2, 1.8]
 
-h = 1e0
-A(θ) = Matrix{Float64}(I, nx, nx) + h * [
-    zeros(nq, nq) Matrix{Float64}(I, nq, nq);
-    -[θ[5] θ[7] θ[8] θ[10]; θ[7] θ[6] θ[10] θ[9]]
-]
-dfdθ(x0, x1) = ForwardDiff.jacobian(θ_ -> A(θ_) * x0 - E(θ_) * x1, zeros(nθ))
+params = VibrationSetup.System(θ...)
 
-B = vcat(zeros(nq, nu), Matrix{Float64}(I, nq, nu))
+@assert isapprox(
+    ForwardDiff.jacobian(x_ -> VibrationSetup.f(params, rand(nx), x_, rand(nu), h), rand(nx)),
+    VibrationSetup.A(params, h)
+)
+@assert isapprox(
+    -ForwardDiff.jacobian(x_ -> VibrationSetup.f(params, x_, rand(nx), rand(nu), h), rand(nx)),
+    VibrationSetup.E(params, h)
+)
+@assert isapprox(
+    ForwardDiff.jacobian(u_ -> VibrationSetup.f(params, rand(nx), rand(nx), u_, h), rand(nu)),
+    VibrationSetup.B(h)
+)
+
+E(θ) = VibrationSetup.E(VibrationSetup.System(θ...), h)
+A(θ) = VibrationSetup.A(VibrationSetup.System(θ...), h)
+B = VibrationSetup.B(h)
+dfdθ(x0, x1) = ForwardDiff.jacobian(θ_ -> VibrationSetup.f(VibrationSetup.System(θ_...), x1, x0, rand(nu), h), zeros(nθ))
+
+@assert all(abs.(eigen(E(θ) \ A(θ)).values) .<= 1)
+
 C = hcat(Matrix{Float64}(I, nz, nq), zeros(nz, nq))
-G = vcat(zeros(nq, nw), Matrix{Float64}(I, nq, nw))
+G = copy(B)
 
 # Noise model
-Q = 1e5 * Matrix{Float64}(I, nw, nw)
-R = 1e4 * Matrix{Float64}(I, nv, nv)
+Q = 1e4 * Matrix{Float64}(I, nw, nw)
+R = 1e6 * Matrix{Float64}(I, nv, nv)
 
 # Simulation
-N = 500
-θ = [1.2, 1.3, 1.4, 1.5, 1.2, 1.1, 0.05, 1.3, 1.2, 0.01]
-
-@assert all(abs.(eigen(A(θ)).values) .<= 1)
+N = 5000
 
 ## initial conditions
 ### System
-x = [0, 1e-1, 0, 0]
+x = [0.0, 0, 0, 0]
 z = C * x + cholesky(inv(R)).L * randn(nv)
 
 ### Estimation
@@ -62,7 +78,7 @@ M0 = zeros(nx, nθ)
 θ0 = zeros(nθ)
 x0 = copy(x)
 
-chirp(t, f0, f1, T) = sin(2 * pi * (f0 * t + 0.5 * (f1 - f0) / T * t^2))
+chirp(t, f0, f1, T) = cos(2 * pi * (f0 * t + 0.5 * (f1 - f0) / T * t^2))
 
 ## Rollout
 xs = [zeros(nx) for _ in 1:N+1]
@@ -74,7 +90,7 @@ xs[1] .= x
 
 for k in 1:N
     # System step
-    c = B * [1e-1 * chirp((k - 1) / N, 0, 10, 1), 1e-1 * chirp((k - 10) / N, 0, 10, 1)]
+    c = B * [1e0 * chirp((k - 1) / N, 0, 30, 1), 0]
     x .= E(θ) \ (A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw))
     z .= C * x + cholesky(inv(R)).L * randn(nv)
 
@@ -97,7 +113,18 @@ function evaluate(P0, Q, R, x, w, v)
 end
 
 # Bilevel optimization
-θ_optimal = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0]
+θ_optimal = [1.0, 0.5, 1000, 500, 0.0, 0.0]
+
+ref_plt = plot(layout=(nx, 1))
+
+for i in 1:nx
+    plot!(ref_plt, ylabel="Δx_$i", subplot=i)
+    plot!(ref_plt, map(xk -> xk[i], xs), labels="Real", subplot=i, ls=:solid)
+    plot!(ref_plt, map(xk -> xk[i], reference_workset.x), labels="Ref", subplot=i, ls=:solid)
+end
+
+display(ref_plt)
+readline()
 
 ## Model
 model, parameters = UpperLevel.initialize_optimization(nx, nw, nv, nθ, N)
