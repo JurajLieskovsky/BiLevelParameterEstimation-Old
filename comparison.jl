@@ -53,6 +53,14 @@ A(θ) = VibrationSetup.A(VibrationSetup.System(θ...), h)
 B = VibrationSetup.B(h)
 dfdθ(x0, x1) = ForwardDiff.jacobian(θ_ -> VibrationSetup.f(VibrationSetup.System(θ_...), x1, x0, rand(nu), h), zeros(nθ))
 
+dλfdxθ(λ0, x0, x1) = ForwardDiff.jacobian(
+    θ_ -> ForwardDiff.gradient(
+        x -> λ0' * VibrationSetup.f(VibrationSetup.System(θ_...), x1, x, rand(nu), h),
+        x0
+    ),
+    zeros(nθ)
+)
+
 @assert all(abs.(eigen(E(θ) \ A(θ)).values) .<= 1)
 
 C = hcat(Matrix{Float64}(I, nz, nq), zeros(nz, nq))
@@ -152,7 +160,8 @@ for iter in 1:50
         sensitivity_workset,
         system,
         [zeros(nz, nθ) for _ in 1:N+1],
-        [dfdθ(smoothing_workset.x[k], smoothing_workset.x[k+1]) for k in 1:N]
+        [dfdθ(smoothing_workset.x[k], smoothing_workset.x[k+1]) for k in 1:N],
+        [dλfdxθ(smoothing_workset.λ[k], smoothing_workset.x[k], smoothing_workset.x[k+1]) for k in 1:N]
     )
 
     # Outer problem solve
@@ -161,7 +170,7 @@ for iter in 1:50
 
     terminate = false
 
-    for α in exp.(-0:-1:-10)
+    for α in exp.(-0:-1:-11)
         new_θ = θ + α * (UpperLevel.JuMP.value.(parameters.θ) - θ)
         test_system = MHE.System{Float64}(E(new_θ), A(new_θ), G, C, Q, R)
 
