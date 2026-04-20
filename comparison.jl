@@ -90,7 +90,7 @@ chirp(t, f0, f1, T) = cos(2 * pi * (f0 * t + 0.5 * (f1 - f0) / T * t^2))
 
 ## Rollout
 xs = [zeros(nx) for _ in 1:N+1]
-cs = [zeros(nx) for _ in 1:N]
+us = [zeros(nu) for _ in 1:N]
 zs = [zeros(nz) for _ in 1:N+1]
 
 zs[1] .= z
@@ -98,44 +98,49 @@ xs[1] .= x
 
 for k in 1:N
     # System step
-    c = B * [1e0 * chirp((k - 1) / N, 0, 30, 1), 0]
-    x .= E(θ) \ (A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw))
+    u = [1e0 * chirp((k - 1) / N, 0, 30, 1), 0]
+    x .= E(θ) \ (A(θ) * x + B * u + G * cholesky(inv(Q)).L * randn(nw))
     z .= C * x + cholesky(inv(R)).L * randn(nv)
 
     # Data copy
     xs[k+1] .= x
-    cs[k] .= c
+    us[k] .= u
     zs[k+1] .= z
 end
 
-## Non-parametric Smoother (reference)
-reference_system = MHE.System{Float64}(E(θ), A(θ), G, C, Q, R)
-reference_workset = MHE.Workset{Float64}(nx, nw, nv, N)
-MHE.set_initial_conditions(reference_workset, P0, x0)
-
-MHE.smoothen(reference_workset, reference_system, zs, cs)
+cs = map(u -> B * u, us)
 
 # Objective evaluation utility
 function evaluate(P0, Q, R, x, w, v)
     0.5 * (x[1] - x0)' * P0 * (x[1] - x0) + 0.5 * mapreduce(wk -> wk' * Q * wk, +, w) + 0.5 * mapreduce(vk -> vk' * R * vk, +, v)
 end
 
+# Non-parametric Smoother (reference)
+reference_system = MHE.System{Float64}(E(θ), A(θ), G, C, Q, R)
+reference_workset = MHE.Workset{Float64}(nx, nw, nv, N)
+MHE.set_initial_conditions(reference_workset, P0, x0)
+
+MHE.smoothen(reference_workset, reference_system, zs, cs)
+
+ref_plt = plot(layout=(nx+nu, 1))
+
+for i in 1:nx
+    plot!(ref_plt, ylabel="x$i", subplot=i)
+    plot!(ref_plt, map(xk -> xk[i], xs), labels="Real", subplot=i, ls=:solid)
+    plot!(ref_plt, map(xk -> xk[i], reference_workset.x), labels="Ref", subplot=i, ls=:solid)
+end
+
+for i in 1:nu
+    plot!(ref_plt, ylabel="u$i", subplot=i)
+    plot!(ref_plt, map(xk -> xk[i], us), labels="Real", subplot=nx+i, ls=:solid)
+end
+
+display(ref_plt)
+readline()
+
 # Bilevel optimization
 θ_optimal = [1.0, 0.5, 1000, 500, 0.0, 0.0]
 
-# Reference plot
-# ref_plt = plot(layout=(nx, 1))
-
-# for i in 1:nx
-#     plot!(ref_plt, ylabel="Δx_$i", subplot=i)
-#     plot!(ref_plt, map(xk -> xk[i], xs), labels="Real", subplot=i, ls=:solid)
-#     plot!(ref_plt, map(xk -> xk[i], reference_workset.x), labels="Ref", subplot=i, ls=:solid)
-# end
-
-# display(ref_plt)
-# readline()
-
-## Model
 model, parameters = UpperLevel.initialize_optimization(nx, nw, nv, nθ, N)
 
 smoothing_workset = MHE.Workset{Float64}(nx, nw, nv, N)
