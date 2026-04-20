@@ -5,6 +5,7 @@ using Plots
 using ForwardDiff
 using Printf
 using Parameters
+using DataFrames, CSV
 
 include("MHE.jl")
 using .MHE
@@ -67,46 +68,23 @@ C = hcat(Matrix{Float64}(I, nz, nq), zeros(nz, nq))
 G = copy(B)
 
 # Noise model
-Q = 1e4 * Matrix{Float64}(I, nw, nw)
-R = 1e6 * Matrix{Float64}(I, nv, nv)
-
-# Simulation
-N = 5000
+Q = 1e2 * Matrix{Float64}(I, nw, nw)
+R = 1e8 * Matrix{Float64}(I, nv, nv)
 
 ## initial conditions
-### System
-x = [0.0, 0, 0, 0]
-z = C * x + cholesky(inv(R)).L * randn(nv)
-
-### Estimation
-S0 = 0 * Matrix{Float64}(I, nθ, nθ)
-P0 = 1e2 * Matrix{Float64}(I, nx, nx)
-M0 = zeros(nx, nθ)
-
-θ0 = zeros(nθ)
-x0 = copy(x)
-
-chirp(t, f0, f1, T) = cos(2 * pi * (f0 * t + 0.5 * (f1 - f0) / T * t^2))
+P0 = diagm([0,0,1e-12,1e-12])
+x0 = zeros(nx)
 
 ## Rollout
-xs = [zeros(nx) for _ in 1:N+1]
-cs = [zeros(nx) for _ in 1:N]
-zs = [zeros(nz) for _ in 1:N+1]
+df = CSV.read("experimental_data.csv", DataFrame, header=["t", "u0", "z0", "za"])
 
-zs[1] .= z
-xs[1] .= x
+# N = nrow(df)-1
+skip = 10
+N = 11000
 
-for k in 1:N
-    # System step
-    c = B * [1e0 * chirp((k - 1) / N, 0, 30, 1), 0]
-    x .= E(θ) \ (A(θ) * x + c + G * cholesky(inv(Q)).L * randn(nw))
-    z .= C * x + cholesky(inv(R)).L * randn(nv)
-
-    # Data copy
-    xs[k+1] .= x
-    cs[k] .= c
-    zs[k+1] .= z
-end
+us = map(u0 -> vcat(u0, 0), df[1:skip:skip*N, :u0])
+cs = map(u -> B * u, us)
+zs = map(z -> Vector(z), eachrow(df[1:skip:skip*(N+1), [:z0, :za]]))
 
 ## Non-parametric Smoother (reference)
 reference_system = MHE.System{Float64}(E(θ), A(θ), G, C, Q, R)
@@ -120,20 +98,25 @@ function evaluate(P0, Q, R, x, w, v)
     0.5 * (x[1] - x0)' * P0 * (x[1] - x0) + 0.5 * mapreduce(wk -> wk' * Q * wk, +, w) + 0.5 * mapreduce(vk -> vk' * R * vk, +, v)
 end
 
-# Bilevel optimization
-θ_optimal = [1.0, 0.5, 1000, 500, 0.0, 0.0]
-
 # Reference plot
-# ref_plt = plot(layout=(nx, 1))
+ref_plt = plot(layout=(nx+nu, 1))
 
-# for i in 1:nx
-#     plot!(ref_plt, ylabel="Δx_$i", subplot=i)
-#     plot!(ref_plt, map(xk -> xk[i], xs), labels="Real", subplot=i, ls=:solid)
-#     plot!(ref_plt, map(xk -> xk[i], reference_workset.x), labels="Ref", subplot=i, ls=:solid)
-# end
+for i in 1:nx
+    plot!(ref_plt, df[1:N+1,:t], map(xk -> xk[i], reference_workset.x), labels="x$(i)i", subplot=i, ls=:solid)
+end
 
-# display(ref_plt)
-# readline()
+for i in 1:nz
+    plot!(ref_plt, df[1:N+1,:t], map(zk -> zk[i], zs), labels="z$(i)", subplot=i, ls=:solid)
+end
+
+for i in 1:nu
+    plot!(ref_plt, df[1:N,:t], map(zk -> zk[i], us), labels="u$(i)", subplot=i+nx, ls=:solid)
+end
+
+display(ref_plt)
+
+#=
+readline()
 
 ## Model
 model, parameters = UpperLevel.initialize_optimization(nx, nw, nv, nθ, N)
@@ -207,3 +190,4 @@ for iter in 1:50
 
     display(plt)
 end
+=#
