@@ -33,6 +33,11 @@ nq = Int(nx / 2)
 # Dynamics
 h = 1e-3
 θ = [1.157, 0.520, 1001, 406, 5.2, 1.8]
+# θ = [1.0, 0.500, 1000, 400, 1.0, 1.0]
+
+for i in 1:nθ
+    @printf("θ[%d]: %f\n", i, θ[i])
+end
 
 params = VibrationSetup.System(θ...)
 
@@ -68,11 +73,11 @@ C = hcat(Matrix{Float64}(I, nz, nq), zeros(nz, nq))
 G = copy(B)
 
 # Noise model
-Q = 1e2 * Matrix{Float64}(I, nw, nw)
+Q = 3e2 * Matrix{Float64}(I, nw, nw)
 R = 1e8 * Matrix{Float64}(I, nv, nv)
 
 ## initial conditions
-P0 = diagm([0,0,1e-12,1e-12])
+P0 = diagm([0, 0, 1e-12, 1e-12])
 x0 = zeros(nx)
 
 ## Rollout
@@ -80,11 +85,14 @@ df = CSV.read("experimental_data.csv", DataFrame, header=["t", "u0", "z0", "za"]
 
 # N = nrow(df)-1
 skip = 10
-N = 11000
+N = 13000
 
-us = map(u0 -> vcat(u0, 0), df[1:skip:skip*N, :u0])
+long_range = 1:skip:skip*(N+1)
+short_range = 1:skip:skip*N
+
+us = map(u0 -> vcat(u0, 0), df[short_range, :u0])
 cs = map(u -> B * u, us)
-zs = map(z -> Vector(z), eachrow(df[1:skip:skip*(N+1), [:z0, :za]]))
+zs = map(z -> 1e-3 * Vector(z), eachrow(df[long_range, [:z0, :za]]))
 
 ## Non-parametric Smoother (reference)
 reference_system = MHE.System{Float64}(E(θ), A(θ), G, C, Q, R)
@@ -99,24 +107,22 @@ function evaluate(P0, Q, R, x, w, v)
 end
 
 # Reference plot
-ref_plt = plot(layout=(nx+nu, 1))
+#= ref_plt = plot(layout=(nx + nu, 1))
 
 for i in 1:nx
-    plot!(ref_plt, df[1:N+1,:t], map(xk -> xk[i], reference_workset.x), labels="x$(i)i", subplot=i, ls=:solid)
+    plot!(ref_plt, df[long_range, :t], map(xk -> xk[i], reference_workset.x), labels="x$(i)", subplot=i, ls=:solid)
 end
 
 for i in 1:nz
-    plot!(ref_plt, df[1:N+1,:t], map(zk -> zk[i], zs), labels="z$(i)", subplot=i, ls=:solid)
+    plot!(ref_plt, df[long_range, :t], map(zk -> zk[i], zs), labels="z$(i)", subplot=i, ls=:solid)
 end
 
 for i in 1:nu
-    plot!(ref_plt, df[1:N,:t], map(zk -> zk[i], us), labels="u$(i)", subplot=i+nx, ls=:solid)
+    plot!(ref_plt, df[short_range, :t], map(zk -> zk[i], us), labels="u$(i)", subplot=i + nx, ls=:solid)
 end
 
 display(ref_plt)
-
-#=
-readline()
+readline() =#
 
 ## Model
 model, parameters = UpperLevel.initialize_optimization(nx, nw, nv, nθ, N)
@@ -130,7 +136,7 @@ MHE.set_initial_conditions(sensitivity_workset, P0, zeros(nx, nθ))
 J = 0
 
 for iter in 1:50
-    system = MHE.System{Float64}(E(θ_optimal), A(θ_optimal), G, C, Q, R)
+    system = MHE.System{Float64}(E(θ), A(θ), G, C, Q, R)
 
     # Inner problem solve
     MHE.smoothen(smoothing_workset, system, zs, cs)
@@ -165,7 +171,7 @@ for iter in 1:50
 
         if new_J <= J
             terminate = false
-            θ_optimal .= new_θ
+            θ .= new_θ
             global J = new_J
             break
         else
@@ -178,16 +184,20 @@ for iter in 1:50
     # Visualization
     plt = plot(layout=(nx, 1))
 
+    for i in 1:nz
+        plot!(plt, ylabel="Δz$i", subplot=i)
+        plot!(plt, df[long_range, :t], map(zk -> zk[i], zs), labels="z", subplot=i, ls=:solid)
+    end
+
     for i in 1:nx
-        plot!(plt, ylabel="Δx_$i", subplot=i)
-        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], reference_workset.x, xs), labels="Ref", subplot=i, ls=:solid)
-        plot!(plt, map((x̂k, xk) -> x̂k[i] - xk[i], smoothing_workset.x, xs), labels="Opt", subplot=i, ls=:solid)
+        plot!(plt, ylabel="x$i", subplot=nz + i)
+        plot!(plt, df[long_range, :t], map(xk -> xk[i], reference_workset.x), labels="pre", subplot=i, ls=:dash)
+        plot!(plt, df[long_range, :t], map(xk -> xk[i], smoothing_workset.x), labels="post", subplot=i, ls=:dash)
     end
 
     for i in 1:nθ
-        @printf("θ[%d]: accurate: %f, estimated %f\n", i, θ[i], θ_optimal[i])
+        @printf("θ[%d]: %f\n", i, θ[i])
     end
 
     display(plt)
 end
-=#
