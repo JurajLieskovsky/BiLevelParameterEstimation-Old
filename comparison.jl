@@ -117,7 +117,7 @@ MHE.smoothen(reference_workset, reference_system, zs, cs)
 
 # Objective evaluation utility
 function evaluate(P0, Q, R, x, w, v)
-    (x[1] - x0)' * P0 * (x[1] - x0) + mapreduce(wk -> wk' * Q * wk, +, w) + mapreduce(vk -> vk' * R * vk, +, v)
+    0.5 * (x[1] - x0)' * P0 * (x[1] - x0) + 0.5 * mapreduce(wk -> wk' * Q * wk, +, w) + 0.5 * mapreduce(vk -> vk' * R * vk, +, v)
 end
 
 # Bilevel optimization
