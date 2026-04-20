@@ -123,16 +123,17 @@ end
 # Bilevel optimization
 θ_optimal = [1.0, 0.5, 1000, 500, 0.0, 0.0]
 
-ref_plt = plot(layout=(nx, 1))
+# Reference plot
+# ref_plt = plot(layout=(nx, 1))
 
-for i in 1:nx
-    plot!(ref_plt, ylabel="Δx_$i", subplot=i)
-    plot!(ref_plt, map(xk -> xk[i], xs), labels="Real", subplot=i, ls=:solid)
-    plot!(ref_plt, map(xk -> xk[i], reference_workset.x), labels="Ref", subplot=i, ls=:solid)
-end
+# for i in 1:nx
+#     plot!(ref_plt, ylabel="Δx_$i", subplot=i)
+#     plot!(ref_plt, map(xk -> xk[i], xs), labels="Real", subplot=i, ls=:solid)
+#     plot!(ref_plt, map(xk -> xk[i], reference_workset.x), labels="Ref", subplot=i, ls=:solid)
+# end
 
-display(ref_plt)
-readline()
+# display(ref_plt)
+# readline()
 
 ## Model
 model, parameters = UpperLevel.initialize_optimization(nx, nw, nv, nθ, N)
